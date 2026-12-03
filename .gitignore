@@ -1,5 +1,7 @@
 .gradle/
-build/
+# Gradle output dirs only - an unanchored 'build/' would also hide source packages named 'build'
+/build/
+/*/build/
 local.properties
 .idea/
 *.iml
