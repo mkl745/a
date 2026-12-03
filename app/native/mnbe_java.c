@@ -13,6 +13,9 @@
  * The JVM runs on a dedicated thread with a large stack (as the JDK launcher does) because
  * HotSpot does not support running on the primordial thread with guard pages.
  */
+// strdup() and friends are POSIX, not C11: request them explicitly (glibc hides them under -std=c11).
+#define _POSIX_C_SOURCE 200809L
+
 #include <dlfcn.h>
 #include <errno.h>
 #include <jni.h>

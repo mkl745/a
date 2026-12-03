@@ -58,7 +58,7 @@ jobs:
 
       - name: Build host JVM launcher
         run: |
-          gcc -std=c11 -O2 -Wall -Wextra -fPIE -pie -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
             -o "$RUNNER_TEMP/libmnbe_java.so" app/native/mnbe_java.c -ldl -lpthread
 
       - name: Host test
