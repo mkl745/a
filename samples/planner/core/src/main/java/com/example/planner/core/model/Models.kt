@@ -78,7 +78,12 @@ sealed class TaskFilter(val key: String) {
     class ByProject(val projectId: Long) : TaskFilter("project")
 
     companion object {
-        val standard: List<TaskFilter> = listOf(All, Today, Upcoming, Overdue, Completed, Inbox)
+        /**
+         * Must be lazy: a plain `val` here is initialized inside TaskFilter's static initializer. If
+         * `TaskFilter.All` is touched first, All's own initializer is still running at that point,
+         * so the list would capture `null` for it (and fromKey would then crash).
+         */
+        val standard: List<TaskFilter> by lazy { listOf(All, Today, Upcoming, Overdue, Completed, Inbox) }
 
         fun fromKey(key: String?, projectId: Long = -1): TaskFilter =
             if (key == "project" && projectId > 0) ByProject(projectId)

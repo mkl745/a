@@ -33,6 +33,7 @@ class MainActivity : BaseActivity() {
         findViewById<android.view.View>(R.id.btn_projects).setOnClickListener { startActivity(Intent(this, ProjectsActivity::class.java)) }
         findViewById<android.view.View>(R.id.btn_search).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
         findViewById<android.view.View>(R.id.btn_new_task).setOnClickListener { startActivity(TaskEditorActivity.newTask(this)) }
+        if (savedInstanceState == null) com.example.planner.CrashLog.showIfPresent(this)
     }
 
     override fun refresh() {
