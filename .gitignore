@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+.cxx/
+captures/
+# Toolchain payload produced by scripts/prepare_toolchain.py (hundreds of MB)
+app/src/main/assets/toolchain/
+app/src/main/jniLibs/
+toolchain-build/
+__pycache__/

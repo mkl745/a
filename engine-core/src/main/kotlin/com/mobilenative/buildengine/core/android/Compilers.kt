@@ -75,16 +75,45 @@ class KotlinCompiler(private val tc: Toolchain, private val runner: ProcessRunne
     private fun normalizeJvmTarget(t: String) = when (t) { "8", "1.8" -> "1.8"; else -> t }
 }
 
+private fun levelNumber(level: String): Double = level.removePrefix("1.").let { if (it == level) it.toDoubleOrNull() ?: 17.0 else 8.0 }
+
+private val ecjLevelCache = HashMap<String, String>()
+
+/** Highest source level an ECJ jar understands, detected from AST classes introduced with each Java release. */
+internal fun ecjMaxLevel(ecj: File): String = synchronized(ecjLevelCache) {
+    ecjLevelCache.getOrPut("${ecj.canonicalPath}:${ecj.length()}") {
+        java.util.zip.ZipFile(ecj).use { z ->
+            fun has(c: String) = z.getEntry("org/eclipse/jdt/internal/compiler/$c.class") != null
+            when {
+                has("ast/RecordPattern") -> "21"
+                has("ast/RecordComponent") -> "17"
+                has("ast/SwitchExpression") -> "11"
+                has("ast/ModuleDeclaration") -> "9"
+                else -> "1.8"
+            }
+        }
+    }
+}
+
 /** Compiles Java sources with ECJ (on device) or the host javac. */
 class JavaCompiler(private val tc: Toolchain, private val runner: ProcessRunner, private val listener: BuildListener) {
     fun compile(sources: List<File>, classpath: List<File>, output: File, javaLevel: String, workDir: File, tag: String) {
         if (sources.isEmpty()) return
         output.mkdirs()
-        val level = when (javaLevel) { "8", "1.8" -> "1.8"; "" -> "17"; else -> javaLevel }
+        val requested = when (javaLevel) { "8", "1.8" -> "1.8"; "" -> "17"; else -> javaLevel.removePrefix("1.").let { if (it == "8") "1.8" else it } }
+        val ecj = tc.ecjJar?.takeIf { it.isFile }
+        var level = requested
+        if (ecj != null) {
+            val max = ecjMaxLevel(ecj)
+            if (levelNumber(requested) > levelNumber(max)) {
+                listener.onLog(LogLevel.WARN, "The bundled Eclipse compiler supports Java source level up to $max; compiling $tag " +
+                    "(configured for Java $requested) at level $max. Java ${levelNumber(max).toInt() + 1}+ syntax (var, records, switch expressions, ...) will be reported as errors.")
+                level = max
+            }
+        }
         val legacy = level == "1.8" || level.startsWith("1.")
         listener.onLog(LogLevel.INFO, "java: compiling ${sources.size} Java file(s) for $tag (language level $level)")
         val boot = listOfNotNull(tc.androidJar, tc.coreLambdaStubs?.takeIf { it.isFile }).joinToString(File.pathSeparator) { it.path }
-        val ecj = tc.ecjJar?.takeIf { it.isFile }
         if (ecj != null) {
             val args = ArrayList<String>()
             args += listOf("-d", output.path, "-source", level, "-target", level, "-encoding", "UTF-8", "-nowarn", "-proc:none", "-preserveAllLocals")

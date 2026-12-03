@@ -130,10 +130,19 @@ object Der {
 object KeystoreLoader {
     fun load(cfg: SigningConfig.Keystore): SigningKey {
         if (!cfg.storeFile.isFile) throw BuildException("signing", "Keystore not found: ${cfg.storeFile}")
+        // Legacy JKS (magic FEEDFEED): Android has no JKS provider, so read it ourselves everywhere.
+        if (JksReader.isJks(cfg.storeFile)) {
+            val entries = JksReader.read(cfg.storeFile, cfg.storePassword)
+            val entry = (if (cfg.keyAlias.isBlank()) entries.firstOrNull() else entries.firstOrNull { it.alias.equals(cfg.keyAlias, ignoreCase = true) })
+                ?: throw BuildException("signing", "Alias '${cfg.keyAlias}' not found or is not a private key entry in ${cfg.storeFile.name}. " +
+                    "Available: ${entries.joinToString { it.alias }.ifEmpty { "none" }}")
+            if (entry.chain.isEmpty()) throw BuildException("signing", "No certificate chain for alias '${entry.alias}'")
+            return SigningKey(JksReader.decryptKey(entry, cfg.keyPassword), entry.chain, "keystore ${cfg.storeFile.name} (${entry.alias}, JKS)")
+        }
         val types = listOfNotNull(cfg.storeType) + when (cfg.storeFile.extension.lowercase()) {
             "p12", "pfx" -> listOf("PKCS12")
             "bks" -> listOf("BKS")
-            else -> listOf("PKCS12", "JKS", "BKS")
+            else -> listOf("PKCS12", "BKS")
         }
         var lastError: Exception? = null
         for (t in types.distinct()) {
@@ -153,7 +162,7 @@ object KeystoreLoader {
             }
         }
         throw BuildException("signing", "Unable to open keystore ${cfg.storeFile.name}: ${lastError?.message}. " +
-            "Supported formats: PKCS12 (.p12/.jks created by modern keytool) and BKS. Check the passwords.", cause = lastError)
+            "Supported formats: PKCS12, JKS and BKS. Check the passwords.", cause = lastError)
     }
 }
 

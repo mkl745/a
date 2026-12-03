@@ -79,6 +79,8 @@ data class ModuleConfig(
     val dependencies: List<DeclaredDependency>,
     val sourceSets: Map<String, SourceSetDirs>,
     val warnings: List<String>,
+    /** `defaultConfig { ndk { abiFilters ... } }`; empty = package every ABI found (AGP default). */
+    val abiFilters: Set<String> = emptySet(),
 ) {
     val isKotlin: Boolean get() = plugins.any { it.startsWith("org.jetbrains.kotlin") || it == "kotlin-android" } ||
         dir.resolve("src/main/kotlin").isDirectory || dir.resolve("src/main/java").walkTopDown().any { it.extension == "kt" }

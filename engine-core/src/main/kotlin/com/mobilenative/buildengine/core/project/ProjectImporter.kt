@@ -26,8 +26,21 @@ class ProjectImporter(
         val SKIPPED_DIRS = setOf(".git", ".gradle", ".idea", "build", ".dart_tool", ".kotlin", ".cxx", ".externalNativeBuild",
             "__MACOSX", ".fvm", ".pub-cache", "node_modules")
 
-        fun isSkipped(relativePath: String): Boolean =
-            relativePath.split('/').dropLast(1).any { it in SKIPPED_DIRS } || relativePath.split('/').first() in SKIPPED_DIRS
+        /**
+         * True for files below a generated/IDE directory. Directories inside a source set
+         * (anything under a `src/` segment) are never skipped: `com/example/build/` is a package.
+         */
+        fun isSkipped(relativePath: String): Boolean {
+            val dirs = relativePath.trim('/').split('/').dropLast(1)
+            for (d in dirs) {
+                if (d == "src") return false
+                if (d in SKIPPED_DIRS) return true
+            }
+            return false
+        }
+
+        /** Same rule for a directory given by its project-relative path. */
+        fun isSkippedDir(relativeDirPath: String): Boolean = isSkipped(relativeDirPath.trim('/') + "/x")
     }
 
     fun importZip(input: InputStream, dest: File): File {
@@ -64,7 +77,7 @@ class ProjectImporter(
     fun importFolder(src: File, dest: File): File {
         if (!src.isDirectory) throw IOException("Not a directory: $src")
         deleteRecursivelySafe(dest)
-        copyTree(src, dest, cancel) { f -> !(f.isDirectory && f.name in SKIPPED_DIRS) }
+        copyTree(src, dest, cancel) { f -> !(f.isDirectory && isSkippedDir(f.relativeTo(src).invariantSeparatorsPath)) }
         return unwrapSingleRoot(dest)
     }
 

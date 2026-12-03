@@ -1,0 +1,49 @@
+{
+  "toolchainVersion": "2026.12-1",
+  "compileSdk": 36,
+
+  "kotlinHome": "toolchain-build/kotlinc-2.2.21",
+  "r8Jar": "toolchain-build/r8-8.11.6.jar",
+  "ecjJar": "toolchain-build/ecj-4.6.1.jar",
+  "androidJar": "toolchain-build/android-36/android.jar",
+  "coreLambdaStubs": "toolchain-build/core-lambda-stubs.jar",
+
+  "mavenRepos": {
+    "androidx": "toolchain-build/m2/androidx",
+    "central": "toolchain-build/m2/central"
+  },
+
+  "flutter": {
+    "sdk": "toolchain-build/flutter/sdk",
+    "coreSnapshots": "toolchain-build/flutter/core-snapshots",
+    "pubCache": "toolchain-build/flutter/pub-cache"
+  },
+
+  "abis": {
+    "arm64-v8a": {
+      "jdk": "toolchain-build/jre17-android-arm64",
+      "aapt2": "toolchain-build/android-sdk-tools/aarch64/aapt2",
+      "natives": {
+        "libdart.so": "toolchain-build/flutter/android-arm64/dart",
+        "libgen_snapshot_arm64.so": "toolchain-build/flutter/android-arm64/gen_snapshot_arm64",
+        "libgen_snapshot_arm.so": "toolchain-build/flutter/android-arm64/gen_snapshot_arm"
+      }
+    },
+    "armeabi-v7a": {
+      "jdk": "toolchain-build/jre17-android-arm",
+      "aapt2": "toolchain-build/android-sdk-tools/arm/aapt2",
+      "natives": {
+        "libdart.so": "toolchain-build/flutter/android-arm/dart",
+        "libgen_snapshot_arm.so": "toolchain-build/flutter/android-arm/gen_snapshot_arm"
+      }
+    }
+  },
+
+  "versions": {
+    "kotlin": "2.2.21",
+    "r8": "8.11.6",
+    "ecj": "4.6.1",
+    "aapt2": "37.0.0",
+    "jdk": "17"
+  }
+}

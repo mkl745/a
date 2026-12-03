@@ -63,9 +63,11 @@ class OfflineMavenResolver(private val repositories: List<File>) {
 
     fun versionDir(repo: File, id: ModuleId, version: String) = File(repo, id.group.replace('.', '/') + "/" + id.name + "/" + version)
 
-    fun availableVersions(id: ModuleId): List<String> = repositories.flatMap { repo ->
-        File(repo, id.group.replace('.', '/') + "/" + id.name).listFiles()?.filter { it.isDirectory }?.map { it.name }.orEmpty()
-    }.distinct().sortedWith(Versions.comparator)
+    fun availableVersions(id: ModuleId): List<String> = listOf("", "-android", "-jvm").asSequence().map { suffix ->
+        repositories.flatMap { repo ->
+            File(repo, id.group.replace('.', '/') + "/" + id.name + suffix).listFiles()?.filter { it.isDirectory }?.map { it.name }.orEmpty()
+        }
+    }.firstOrNull { it.isNotEmpty() }.orEmpty().distinct().sortedWith(Versions.comparator)
 
     private fun findVersionDir(id: ModuleId, version: String): File? =
         repositories.map { versionDir(it, id, version) }.firstOrNull { it.isDirectory }
@@ -106,7 +108,8 @@ class OfflineMavenResolver(private val repositories: List<File>) {
                 val requestedVersion = req.version ?: managed[req.id]
                     ?: throw BuildException("dependencies", "No version specified for ${req.id} (requested by ${item.from}) and no BOM/platform manages it.")
                 requests.getOrPut(req.id) { ArrayList() } += requestedVersion
-                val version = strict[req.id] ?: selected[req.id] ?: pickVersion(req.id, requestedVersion, item.from)
+                val version = (strict[req.id] ?: selected[req.id] ?: pickVersion(req.id, requestedVersion, item.from))
+                    .let { if (strict.containsKey(req.id)) it else substituteIfMissing(req.id, it, item.from) }
                 val existing = nodes[req.id]
                 nodes[req.id] = Node(req.id, version, existing?.from ?: item.from, req.classifier ?: existing?.classifier, req.extension ?: existing?.extension,
                     (existing?.compile ?: false) || item.compile, (existing?.runtime ?: false) || item.runtime)
@@ -116,7 +119,10 @@ class OfflineMavenResolver(private val repositories: List<File>) {
                 data.constraints.forEach { c -> c.version?.let { constraintRequests.getOrPut(c.id) { ArrayList() } += it } }
                 for (d in data.deps) {
                     if (item.excludes.any { (g, m) -> (g == null || g == d.id.group) && (m == null || m == d.id.name) }) continue
-                    val dv = d.version ?: data.dependencyManagement[d.id] ?: managed[d.id]
+                    // Gradle module metadata often declares versionless dependencies plus a constraint.
+                    val dv = d.version ?: data.dependencyManagement[d.id] ?: data.constraints.firstOrNull { it.id == d.id }?.version
+                        ?: managed[d.id] ?: constraintRequests[d.id]?.maxWithOrNull(Versions.comparator)
+                        ?: availableVersions(d.id).lastOrNull()
                     queue += Item(d.copy(version = dv), "${req.id}:$version", item.excludes + d.excludes, item.compile && d.compile, item.runtime && d.runtime)
                 }
             }
@@ -127,7 +133,7 @@ class OfflineMavenResolver(private val repositories: List<File>) {
                 val candidates = reqs.map { pickVersion(id, it, nodes[id]?.from ?: "?") } +
                     constraintRequests[id].orEmpty().mapNotNull { runCatching { pickVersion(id, it, "constraint") }.getOrNull() } +
                     listOfNotNull(managed[id]?.let { m -> runCatching { pickVersion(id, m, "platform") }.getOrNull() })
-                val best = candidates.maxWithOrNull(Versions.comparator)!!
+                val best = substituteIfMissing(id, candidates.maxWithOrNull(Versions.comparator)!!, nodes[id]?.from ?: "?")
                 if (selected[id] != best) { selected[id] = best; changed = true }
             }
             result = nodes
@@ -141,19 +147,36 @@ class OfflineMavenResolver(private val repositories: List<File>) {
                 file.name.endsWith(".aar") -> ArtifactType.AAR
                 else -> ArtifactType.JAR
             }, n.compile, n.runtime, n.from)
-        }
+        }.distinctBy { it.file?.canonicalPath ?: it.id.toString() } // KMP root + platform module may point at the same artifact
     }
 
     private data class Node(val id: ModuleId, val version: String, val from: String, val classifier: String?, val extension: String?,
                             val compile: Boolean, val runtime: Boolean)
 
     private fun artifactFile(n: Node, data: ModuleData): File? {
-        val dir = findVersionDir(n.id, n.version) ?: return null
+        // KMP root modules without a local directory redirect to their -android/-jvm variant.
+        val dir = findVersionDir(n.id, n.version) ?: return data.file
         if (n.classifier != null || n.extension != null) {
             val f = File(dir, "${n.id.name}-${n.version}${n.classifier?.let { "-$it" } ?: ""}.${n.extension ?: "jar"}")
             if (f.isFile) return f
         }
         return data.file
+    }
+
+    private val substitutionsLogged = HashSet<String>()
+
+    /**
+     * Offline repositories only carry selected versions. When [version] is not bundled but a
+     * newer one is, use the closest newer version - what Gradle's conflict resolution does as
+     * soon as any other path requests it. Never downgrades.
+     */
+    private fun substituteIfMissing(id: ModuleId, version: String, from: String): String {
+        if (findVersionDir(id, version) != null || kmpPlatformFallback(id, version) != null) return version
+        val newer = availableVersions(id).firstOrNull { Versions.comparator.compare(it, version) > 0 } ?: return version
+        if (substitutionsLogged.add("$id:$version")) {
+            warnings += "$id:$version (required by $from) is not bundled offline; using $newer"
+        }
+        return newer
     }
 
     private fun pickVersion(id: ModuleId, spec: String, from: String): String {
@@ -171,6 +194,22 @@ class OfflineMavenResolver(private val repositories: List<File>) {
                 else "It is not part of the embedded offline repository; add its AAR/JAR to the module's libs/ folder or remove the dependency.")
     }
 
+    /**
+     * Repositories that only contain the Android/JVM variant of a Kotlin Multiplatform library
+     * (e.g. `androidx.compose.runtime:runtime-android` without the root `runtime` metadata
+     * module) are handled like Gradle's "available-at" redirect.
+     */
+    private fun kmpPlatformFallback(id: ModuleId, version: String): ModuleData? {
+        for (suffix in listOf("-android", "-jvm")) {
+            val target = ModuleId(id.group, id.name + suffix)
+            if (findVersionDir(target, version) != null) {
+                if (substitutionsLogged.add("kmp:$id:$version")) warnings += "$id:$version resolved to platform variant ${target.name}"
+                return ModuleData(emptyList(), emptyList(), null, ArtifactType.NONE, Requested(target, version))
+            }
+        }
+        return null
+    }
+
     /** Follows "available-at" redirects (KMP / AndroidX multiplatform publications). */
     private fun loadResolved(id: ModuleId, version: String, depth: Int = 0): ModuleData? {
         val data = loadModule(id, version) ?: return null
@@ -182,7 +221,7 @@ class OfflineMavenResolver(private val repositories: List<File>) {
     }
 
     private fun loadModule(id: ModuleId, version: String): ModuleData? = moduleCache.getOrPut("$id:$version") {
-        val dir = findVersionDir(id, version) ?: return@getOrPut null
+        val dir = findVersionDir(id, version) ?: return@getOrPut kmpPlatformFallback(id, version)
         val gmm = File(dir, "${id.name}-$version.module")
         if (gmm.isFile) runCatching { parseGradleModule(gmm, id, version, dir) }.onFailure {
             warnings += "Could not read ${gmm.name}: ${it.message}; falling back to POM"

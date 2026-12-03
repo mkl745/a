@@ -78,9 +78,20 @@ class ProcessRunner(
         val seenWarnings = HashSet<String>()
         var suppressed = 0
         /** Stack-trace frames and repeated tool warnings are kept out of the user-facing log. */
+        // R8 prints multi-line "Info in <rules> ... rule does not match anything: `<rule>`" blocks for
+        // default keep rules that target optional libraries. Swallow the whole block.
+        var inR8InfoBlock = false
         fun isNoise(line: String): Boolean {
             val t = line.trimStart()
+            if (line.startsWith("Info in ") || line.startsWith("Info: ")) { inR8InfoBlock = true; return true }
+            if (inR8InfoBlock) {
+                if (line.startsWith("Warning") || line.startsWith("Error") || line.startsWith("> ")) inR8InfoBlock = false
+                else return true
+            }
             if (t.startsWith("at ") && line.startsWith("\t") || t.startsWith("at ") && line.length - t.length >= 4) return true
+            // R8/D8 internal follow-up lines of a (deduplicated) Kotlin-metadata warning, and blank lines.
+            if (t.isEmpty() || t.endsWith(": Should never be called")) return true
+            if (t.startsWith("WARNING:") && (t.contains("sun.misc.Unsafe") || t.contains("Please consider reporting"))) return true
             if (Regex("""^\.\.\. \d+ more$""").matches(t) || t.startsWith("Caused by: [CIRCULAR")) return true
             if (t.startsWith("Warning:") || t.startsWith("Info:") || t.startsWith("WARNING:")) {
                 val key = t.replace(Regex("""'[^']*'|\S+\.(class|kt)\b"""), "_").take(160)

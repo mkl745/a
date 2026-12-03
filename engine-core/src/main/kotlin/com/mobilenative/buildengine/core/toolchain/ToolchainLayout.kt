@@ -8,7 +8,7 @@ import java.io.File
  *
  * Android forbids execve() of files in app-private storage for targetSdk >= 29, so every
  * executable ships inside the APK as `lib<name>.so` (installed to nativeLibraryDir with
- * `extractNativeLibs`). `libmnbe_java.so` is a tiny Bionic executable (app/src/main/cpp)
+ * `extractNativeLibs`). `libmnbe_java.so` is a tiny Bionic executable (app/native/mnbe_java.c)
  * that dlopen()s `<javaHome>/lib/server/libjvm.so` from the extracted runtime image and
  * calls JNI_CreateJavaVM — libraries may be mapped from app storage, only exec is blocked.
  */

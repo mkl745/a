@@ -144,7 +144,7 @@ class ApkWriter(private val output: File, private val tmpDir: File, private val 
             writeShort(out, e.name.size)
             writeShort(out, 0); writeShort(out, 0) // extra, comment
             writeShort(out, 0); writeShort(out, 0) // disk, internal attrs
-            writeInt(out, 0) // external attrs
+            writeInt(out, 0x81A4 shl 16) // external attrs: regular file, mode 0644 ("made by" = Unix)
             writeInt(out, e.offset.toInt())
             out.write(e.name)
         }

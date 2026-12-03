@@ -13,6 +13,7 @@ import com.mobilenative.buildengine.core.process.ResourceMonitor
 import com.mobilenative.buildengine.core.project.ProjectDetector
 import com.mobilenative.buildengine.core.project.ProjectImporter
 import com.mobilenative.buildengine.core.toolchain.HostJavaLauncher
+import com.mobilenative.buildengine.core.toolchain.EmbeddedJavaLauncher
 import com.mobilenative.buildengine.core.toolchain.KotlinDistribution
 import com.mobilenative.buildengine.core.toolchain.Toolchain
 import com.mobilenative.buildengine.core.toolchain.ToolchainLayout
@@ -22,16 +23,31 @@ import kotlin.system.exitProcess
 /**
  * Command line front end of the engine, used to test the exact same code paths on a
  * desktop JVM (CI / development). The Android app uses [BuildManager] directly.
- *
- * ```
- * mnbe --project <dir|zip> [--type kotlin|flutter] [--variant debug|release] [--format apk|aab]
- *      --java <java> --aapt2 <aapt2> --android-jar <android.jar> --kotlin-home <dir> --r8 <r8.jar>
- *      [--ecj <ecj.jar>] [--javac <javac>] --maven <repo> [--maven <repo> ...]
- *      [--flutter-root <toolchain/flutter> --native-dir <dir with libdart.so ...>]
- *      [--out <dir>] [--work <dir>] [--cache <dir>] [--keys <dir>] [--keystore f --alias a --storepass p --keypass p]
- *      [--abi arm64-v8a,armeabi-v7a] [--keep] [-v]
- * ```
+ * See [USAGE].
  */
+private val USAGE = """
+Mobile Native Build Engine - command line front end (tests the on-device code paths)
+
+Build with explicit tools:
+  mnbe --project <dir|zip> [--type kotlin|flutter] [--variant debug|release] [--format apk|aab]
+       (--java <java> | --java-launcher <libmnbe_java.so> --java-home <jdk>)
+       --aapt2 <aapt2> --android-jar <android.jar> --kotlin-home <dir> --r8 <r8.jar>
+       [--ecj <ecj.jar>] [--javac <javac>] [--lambda-stubs <core-lambda-stubs.jar>] [--maven <repo> ...]
+       [--flutter-root <toolchain/flutter> --native-dir <dir with libdart.so ...>]
+
+Build with an installed toolchain (same layout as on the device):
+  mnbe --project <dir|zip> --toolchain <installRoot> --native-dir <dir with libaapt2.so ...>
+       [--java-launcher <libmnbe_java.so> --java-home <installRoot>/jdk] ...
+
+Common options:
+  --out <dir> --work <dir> --cache <dir> --keys <dir> --heap <MiB>
+  --keystore <file> --alias <a> --storepass <p> --keypass <p> [--storetype JKS|PKCS12]
+  --abi arm64-v8a,armeabi-v7a   --keep   -v
+
+Install a toolchain bundle produced by scripts/prepare_toolchain.py (what the app does on first launch):
+  mnbe --install-toolchain <assetsDir> --install-root <dir> --abi <abi> [--native-dir <jniLibs/abi>] [-v]
+""".trimIndent()
+
 fun main(args: Array<String>) {
     val opts = HashMap<String, MutableList<String>>()
     val flags = HashSet<String>()
@@ -45,8 +61,12 @@ fun main(args: Array<String>) {
         }
         i++
     }
+    if (opts["install-toolchain"] != null) {
+        installToolchain(opts.mapValues { it.value.last() }, "-v" in flags)
+        return
+    }
     if ("--help" in flags || opts["project"] == null) {
-        println(File("").let { "Usage: see KDoc of com.mobilenative.buildengine.core.cli.Main" })
+        println(USAGE)
         exitProcess(if ("--help" in flags) 0 else 2)
     }
     fun one(k: String) = opts[k]?.last()
@@ -66,11 +86,22 @@ fun main(args: Array<String>) {
         "flutter" -> BuildType.FLUTTER
         else -> die("--type must be kotlin or flutter")
     }
-    val java = HostJavaLauncher(file("java"), File(base, "tmp").apply { mkdirs() })
+    // --java-launcher <libmnbe_java> --java-home <jdk>: exercise the on-device launcher path (EmbeddedJavaLauncher).
+    val java = if (one("java-launcher") != null)
+        EmbeddedJavaLauncher(File(one("java-launcher")!!).absoluteFile, File(one("java-home") ?: error("--java-home is required with --java-launcher")).absoluteFile,
+            File(base, "tmp").apply { mkdirs() })
+    else HostJavaLauncher(file("java"), File(base, "tmp").apply { mkdirs() })
     val nativeDir = one("native-dir")?.let { File(it).absoluteFile }
     val (flutter, flutterReason) = one("flutter-root")?.let { ToolchainLayout.loadFlutter(File(it).absoluteFile, nativeDir ?: die("--native-dir is required with --flutter-root")) }
         ?: (null to "no --flutter-root given")
-    val tc = Toolchain(
+    // --toolchain <installed root>: load exactly like the app does (ToolchainLayout), natives from --native-dir.
+    val tc = if (one("toolchain") != null) ToolchainLayout.load(
+        root = File(one("toolchain")!!).absoluteFile,
+        nativeExecutables = nativeDir ?: die("--native-dir is required with --toolchain"),
+        cacheDir = cache,
+        java = java,
+        maxHeapMb = one("heap")?.toInt() ?: 1536,
+    ) else Toolchain(
         java = java,
         aapt2 = file("aapt2"),
         androidJar = file("android-jar"),
@@ -122,6 +153,29 @@ fun main(args: Array<String>) {
     }
     result.artifacts.forEach { println("${it.kind}: ${it.file}") }
     exitProcess(if (result.success) 0 else 1)
+}
+
+/**
+ * `--install-toolchain <assets/toolchain dir> --install-root <dir> --abi <abi> [--native-dir <dir>]`
+ * runs the same installer as the app's first launch (streamed SHA-256, extraction, stamps)
+ * followed by deep verification and native-executable checks.
+ */
+private fun installToolchain(o: Map<String, String>, verbose: Boolean) {
+    val assets = File(o["install-toolchain"]!!).absoluteFile
+    val root = File(o["install-root"] ?: die("--install-root is required")).absoluteFile
+    val abi = o["abi"] ?: die("--abi is required")
+    val manifest = com.mobilenative.buildengine.core.toolchain.ToolchainManifest.parse(File(assets, "manifest.json").readText())
+    var last = -1
+    val installer = com.mobilenative.buildengine.core.toolchain.ToolchainInstaller(manifest, { File(assets, it).inputStream() }, root,
+        log = { println(it) },
+        progress = { f, stage -> val pct = (f * 100).toInt(); if (verbose && pct / 10 != last / 10) { last = pct; println("  $pct% $stage") } })
+    val t0 = System.currentTimeMillis()
+    val report = installer.install(listOf(abi))
+    println("Installed: ${report.installed.ifEmpty { listOf("-") }.joinToString()}; already present: ${report.skipped.ifEmpty { listOf("-") }.joinToString()} " +
+        "(${System.currentTimeMillis() - t0} ms)")
+    val problems = installer.deepVerify(abi) + (o["native-dir"]?.let { installer.verifyNativeExecutables(abi, File(it)) } ?: emptyList())
+    if (problems.isNotEmpty()) { problems.forEach { System.err.println("problem: $it") }; exitProcess(1) }
+    println("Deep verification OK for $abi")
 }
 
 private fun die(msg: String): Nothing {

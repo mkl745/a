@@ -1,0 +1,1 @@
+<resources><declare-styleable name="BadgeView"><attr name="badgeText" format="string"/><attr name="badgeColor" format="color"/></declare-styleable></resources>

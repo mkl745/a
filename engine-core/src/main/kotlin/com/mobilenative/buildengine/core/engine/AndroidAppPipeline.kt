@@ -477,7 +477,8 @@ class AndroidAppPipeline(
             val name = "assets/" + (if (prefix.isEmpty()) "" else "$prefix/") + f.relativeTo(dir).invariantSeparatorsPath
             if (!has(name)) add(name, f)
         }
-        // Native libraries
+        // Native libraries (Flutter passes its own filter; otherwise honour ndk.abiFilters like AGP)
+        val abiFilter: Set<String>? = extras.abiFilter ?: app.abiFilters.takeIf { it.isNotEmpty() }
         val jniSources = ArrayList<File>()
         jniSources += dirsFor(app, "jniLibs", listOf("jniLibs"))
         localModules.forEach { m -> jniSources += dirsFor(m.config, "jniLibs", listOf("jniLibs")) }
@@ -485,12 +486,12 @@ class AndroidAppPipeline(
         for (dir in jniSources) dir.walkFilesSorted { it.extension == "so" }.forEach { f ->
             val rel = f.relativeTo(dir).invariantSeparatorsPath
             val abi = rel.substringBefore('/')
-            if (extras.abiFilter != null && abi !in extras.abiFilter) return@forEach
+            if (abiFilter != null && abi !in abiFilter) return@forEach
             val name = "lib/$rel"
             if (!has(name)) add(name, f)
         }
         for ((abi, files) in extras.extraJniLibs) {
-            if (extras.abiFilter != null && abi !in extras.abiFilter) continue
+            if (abiFilter != null && abi !in abiFilter) continue
             files.forEach { f -> val name = "lib/$abi/${f.name}"; if (!has(name)) add(name, f) }
         }
         // Java resources

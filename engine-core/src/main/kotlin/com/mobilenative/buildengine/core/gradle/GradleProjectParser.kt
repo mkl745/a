@@ -153,7 +153,24 @@ class GradleProjectParser(
             dependencies = deps,
             sourceSets = sourceSets,
             warnings = localWarnings,
+            abiFilters = readAbiFilters(script, defaultConfig),
         )
+    }
+
+    /** Handles `abiFilters += listOf(..)`, `abiFilters.add(..)`, `abiFilters.addAll(..)` and Groovy `abiFilters 'a', 'b'`. */
+    private fun readAbiFilters(script: ScriptText, defaultConfig: String): Set<String> {
+        val known = setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64", "riscv64")
+        val out = LinkedHashSet<String>()
+        for (ndk in script.blocks("ndk", defaultConfig)) {
+            for (line in ndk.body.lines()) {
+                if (!line.contains("abiFilters")) continue
+                Regex("""["']([\w-]+)["']""").findAll(line.substringAfter("abiFilters")).forEach { m ->
+                    val abi = m.groupValues[1]
+                    if (abi in known) out += abi else warnings += "Unknown ABI '$abi' in ndk.abiFilters"
+                }
+            }
+        }
+        return out
     }
 
     private fun readPlugins(script: ScriptText): Set<String> {
