@@ -114,11 +114,12 @@ def check_elf(path, abi, allow_host):
     glibc = [n for n in needed if n.startswith("libc.so.") or n.startswith("ld-linux") or n in ("libpthread.so.0", "libdl.so.2", "libm.so.6")]
     if glibc:
         die("%s links against glibc libraries %s; rebuild it for Android (Bionic)" % (path, ", ".join(glibc)))
-    # Android 5+ only runs position-independent executables: e_type must be ET_DYN (3), not ET_EXEC (2).
+    # Android's dynamic linker (5+) refuses non-PIE executables: a dynamically linked program must be
+    # ET_DYN (3). Fully static executables (no interpreter) are loaded by the kernel and may be ET_EXEC.
     with open(path, "rb") as f:
         head = f.read(18)
     e_type = struct.unpack_from("<H" if head[5] == 1 else ">H", head, 16)[0]
-    if e_type == 2:
+    if e_type == 2 and interp is not None:
         die("%s is a non-PIE executable (ET_EXEC); Android only runs position-independent executables" % path)
 
 
