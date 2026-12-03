@@ -150,6 +150,7 @@ def open_settings(pkg):
         ok = ui.tap(text="Settings", timeout=5)
     if not ok or ui.wait(text="Default sort order", timeout=10) is None:
         log(f"   could not open Settings; screen shows: {ui.texts()}")
+        print(f"::warning title=UI smoke::could not open Settings in {pkg}", flush=True)
         return False
     return not check(pkg, "open Settings")
 
@@ -308,6 +309,11 @@ def main():
         f.write("\n".join(log_lines) + "\n")
     with open("logcat.txt", "w") as f:
         f.write(adb("logcat", "-d", "-v", "threadtime", timeout=120))
+    # The log as notices too, so the steps are visible on the run page without downloading artifacts.
+    text = "\n".join(l for l in log_lines if not l.startswith("!! CRASH"))
+    for i in range(0, min(len(text), 24000), 3500):
+        enc = text[i:i + 3500].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+        print(f"::notice title=UI smoke log part {i // 3500 + 1}::{enc}", flush=True)
     if crashes:
         print(f"{len(crashes)} crash(es):")
         for pkg, s, _ in crashes:
