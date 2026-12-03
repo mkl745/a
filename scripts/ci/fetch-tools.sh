@@ -24,7 +24,7 @@ declare -A AAPT2_SHA256=(
 )
 PJ=https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download
 declare -A JRE_URL=(
-  [arm64-v8a]=$PJ/jre17-ca01427/jre17-arm64-20220817-release.tar.xz
+  [arm64-v8a]=$PJ/jre17-ec28559/jre17-arm64-20210825-release.tar.xz
   [armeabi-v7a]=$PJ/jre17-ec28559/jre17-arm-20210914-release.tar.xz
 )
 
@@ -77,6 +77,7 @@ for abi in arm64-v8a armeabi-v7a; do
       mv "jre-$abi/lib/client" "jre-$abi/lib/server"
     fi
     [ -f "jre-$abi/lib/server/libjvm.so" ] || { echo "jre-$abi has no libjvm.so" >&2; find "jre-$abi" -maxdepth 3 | head -50; exit 1; }
+    file "jre-$abi/lib/server/libjvm.so" "jre-$abi/bin/java" || true
   fi
 done
 
