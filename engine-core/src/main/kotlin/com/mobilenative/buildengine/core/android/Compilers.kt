@@ -49,7 +49,7 @@ class KotlinCompiler(private val tc: Toolchain, private val runner: ProcessRunne
         val args = ArrayList<String>()
         args += listOf("-d", o.output.path)
         args += listOf("-classpath", (listOf(tc.androidJar) + o.classpath).distinct().joinToString(File.pathSeparator) { it.path })
-        args += listOf("-no-jdk", "-no-stdlib", "-no-reflect")
+        args += listOf("-no-jdk", "-no-stdlib", "-no-reflect", "-Xdisable-default-scripting-plugin")
         args += listOf("-jvm-target", normalizeJvmTarget(o.jvmTarget))
         args += listOf("-module-name", o.moduleName)
         args += "-Xsuppress-version-warnings"

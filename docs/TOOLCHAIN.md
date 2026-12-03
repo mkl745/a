@@ -70,15 +70,16 @@ binaries can't end up in the APK by mistake.
    This writes:
 
    * `app/src/main/assets/toolchain/manifest.json` with the components, SHA-256 checksums, archive and installed sizes, and native-executable hashes per ABI
-   * `app/src/main/assets/toolchain/<id>[-<abi>].tgz`, deterministic archives with sorted entries, fixed mtimes and no owners
+   * `app/src/main/assets/toolchain/<id>[-<abi>].tlzma`: deterministic tar archives (sorted entries, fixed mtimes, no owners), LZMA-compressed ("alone" format, 16 MiB dictionary). Jars inside are re-written with **stored** entries and tagged `MNBE.repack=1`. LZMA then compresses the class files themselves, about 2.5x better than the deflated jars (kotlinc: 73 MB as `.tgz` → 27 MB). The installer re-deflates these jars while extracting, so the size on the phone is unchanged.
+   * Only the Kotlin jars the engine uses are packaged (`KOTLIN_LIB_KEEP`).
    * `app/src/main/jniLibs/<abi>/lib*.so`
 
-3. Build the app (`./gradlew :app:assembleRelease`). The `.tgz` assets are stored uncompressed (`noCompress`) so they can be streamed.
+3. Build the app (`./gradlew :app:assembleRelease`). The `.tlzma` assets are stored uncompressed (`noCompress`) so they can be streamed.
 
 ## First launch (what `EmbeddedToolchain` / `ToolchainInstaller` do)
 
 1. Pick the first ABI in the manifest that this process can run (`Build.SUPPORTED_64_BIT_ABIS` / `SUPPORTED_32_BIT_ABIS`), and require free storage of at least the sum of the pending `installedSize`s + 5 % + 256 MiB.
-2. For each component, stream it out of the APK (`AssetManager.ACCESS_STREAMING`), compute SHA-256 while un-tarring into `<id>.partial/`, then compare the hash. Nothing is written to a temporary file first.
+2. For each component, stream it out of the APK (`AssetManager.ACCESS_STREAMING`), compute SHA-256 while LZMA-decoding and un-tarring into `<id>.partial/`, then compare the hash. Jars marked `MNBE.repack=1` are re-deflated on the way to disk. Nothing is written to a temporary file first. Up to 3 components are extracted in parallel. Note that `installedSize` counts the uncompressed tar payload, so the storage check overestimates the space needed.
 3. On a mismatch, delete the partial directory and report "The APK is corrupted; reinstall it".
 4. Write a per-file index and an install stamp, make the tree read-only, and atomically rename it into place.
 5. Verify the native executables in `nativeLibraryDir`: their SHA-256 and their ELF machine/ABI.

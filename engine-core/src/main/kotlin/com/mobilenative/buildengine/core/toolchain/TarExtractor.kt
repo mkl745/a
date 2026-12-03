@@ -4,17 +4,33 @@ import com.mobilenative.buildengine.core.util.CancellationToken
 import com.mobilenative.buildengine.core.util.IO_BUFFER
 import com.mobilenative.buildengine.core.util.isInside
 import com.mobilenative.buildengine.core.util.toHex
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
+import java.io.FileOutputStream
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.security.MessageDigest
+import java.util.zip.CRC32
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /**
  * Streaming tar reader (ustar + GNU long names + PAX paths). Entries are written directly
  * to disk with a fixed 64 KiB buffer, so multi-hundred-megabyte SDK archives never have
  * to be held in RAM.
+ *
+ * Entries carrying the PAX attribute `MNBE.repack=1` are jars whose entries were stored
+ * uncompressed by scripts/prepare_toolchain.py so that the archive compressor (LZMA) can see
+ * the class files; they are re-deflated while being written, restoring the original on-disk
+ * size. Entries that were originally stored are tagged with extra field [ORIGINALLY_STORED].
  */
 class TarExtractor(
     private val cancel: CancellationToken? = null,
@@ -34,6 +50,7 @@ class TarExtractor(
         var paxPath: String? = null
         var paxLink: String? = null
         var paxSize: Long? = null
+        var paxRepack = false
         var zeroBlocks = 0
         val hardLinks = ArrayList<Pair<File, File>>()
 
@@ -55,11 +72,13 @@ class TarExtractor(
                 'x' -> {
                     val pax = parsePax(readString(input, size))
                     paxPath = pax["path"]; paxLink = pax["linkpath"]; paxSize = pax["size"]?.toLongOrNull()
+                    paxRepack = pax["MNBE.repack"] == "1"
                     continue
                 }
                 'g' -> { skip(input, size); continue }
             }
-            longName = null; longLink = null; paxPath = null; paxLink = null; paxSize = null
+            val repack = paxRepack
+            longName = null; longLink = null; paxPath = null; paxLink = null; paxSize = null; paxRepack = false
 
             name = name.removePrefix("./")
             if (name.isEmpty() || name == ".") { skip(input, size); continue }
@@ -85,8 +104,10 @@ class TarExtractor(
                 }
                 '0', '\u0000', '7' -> {
                     target.parentFile?.mkdirs()
-                    val md = if (onFileHashed != null) java.security.MessageDigest.getInstance("SHA-256") else null
-                    target.outputStream().use { out ->
+                    val md = if (onFileHashed != null) MessageDigest.getInstance("SHA-256") else null
+                    if (repack) {
+                        writeRepackedJar(input, size, target, md, name)
+                    } else target.outputStream().use { out ->
                         var remaining = size
                         while (remaining > 0) {
                             cancel?.throwIfCancelled()
@@ -114,6 +135,99 @@ class TarExtractor(
             stats.files++
         }
         return stats
+    }
+
+    /** Reads a jar with stored entries from the next [size] tar bytes and writes it re-deflated. */
+    private fun writeRepackedJar(input: InputStream, size: Long, target: File, md: MessageDigest?, name: String) {
+        val bounded = BoundedInput(input, size)
+        FileOutputStream(target).use { fileOut ->
+            val hashed: OutputStream = if (md == null) BufferedOutputStream(fileOut, IO_BUFFER)
+                else DigestingOutput(BufferedOutputStream(fileOut, IO_BUFFER), md)
+            val zin = ZipInputStream(bounded)
+            val zout = ZipOutputStream(hashed)
+            zout.setLevel(Deflater.DEFAULT_COMPRESSION)
+            val buf = ByteArray(IO_BUFFER)
+            while (true) {
+                cancel?.throwIfCancelled()
+                val e = zin.nextEntry ?: break
+                val out = ZipEntry(e.name)
+                if (e.time != -1L) out.time = e.time
+                e.comment?.let { out.comment = it }
+                if (isOriginallyStored(e.extra) || e.isDirectory) {
+                    // STORED entries need size and CRC up front; these are small (resources.arsc, dirs).
+                    val bytes = ByteArrayOutputStream()
+                    while (true) { val n = zin.read(buf); if (n < 0) break; bytes.write(buf, 0, n) }
+                    val data = bytes.toByteArray()
+                    val crc = CRC32().apply { update(data) }
+                    out.method = ZipEntry.STORED
+                    out.size = data.size.toLong(); out.compressedSize = data.size.toLong(); out.crc = crc.value
+                    zout.putNextEntry(out)
+                    zout.write(data)
+                } else {
+                    out.method = ZipEntry.DEFLATED
+                    zout.putNextEntry(out)
+                    while (true) { val n = zin.read(buf); if (n < 0) break; zout.write(buf, 0, n) }
+                }
+                zout.closeEntry()
+            }
+            zout.finish()
+            hashed.flush()
+        }
+        bounded.drain() // central directory of the stored jar
+        if (bounded.remaining != 0L) throw EOFException("Truncated tar entry $name")
+    }
+
+    private fun isOriginallyStored(extra: ByteArray?): Boolean {
+        if (extra == null) return false
+        var i = 0
+        while (i + 4 <= extra.size) {
+            val id = (extra[i].toInt() and 0xff) or ((extra[i + 1].toInt() and 0xff) shl 8)
+            val len = (extra[i + 2].toInt() and 0xff) or ((extra[i + 3].toInt() and 0xff) shl 8)
+            if (id == ORIGINALLY_STORED) return true
+            i += 4 + len
+        }
+        return false
+    }
+
+    /** Exposes exactly [size] bytes of the tar stream; close() is a no-op. */
+    private class BoundedInput(private val src: InputStream, size: Long) : InputStream() {
+        var remaining = size
+            private set
+
+        override fun read(): Int {
+            if (remaining <= 0) return -1
+            val b = src.read()
+            if (b < 0) throw EOFException("Truncated tar entry")
+            remaining--
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining <= 0) return -1
+            val n = src.read(b, off, minOf(len.toLong(), remaining).toInt())
+            if (n < 0) throw EOFException("Truncated tar entry")
+            remaining -= n
+            return n
+        }
+
+        override fun available(): Int = minOf(src.available().toLong(), remaining).toInt()
+
+        fun drain() {
+            val b = ByteArray(8192)
+            while (remaining > 0) if (read(b, 0, b.size) < 0) break
+        }
+
+        override fun close() {}
+    }
+
+    private class DigestingOutput(out: OutputStream, private val md: MessageDigest) : FilterOutputStream(out) {
+        override fun write(b: Int) { out.write(b); md.update(b.toByte()) }
+        override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); md.update(b, off, len) }
+    }
+
+    private companion object {
+        /** Zip extra-field id ("MN") marking entries that were STORED in the original jar. */
+        const val ORIGINALLY_STORED = 0x4e4d
     }
 
     private fun headerName(h: ByteArray): String {

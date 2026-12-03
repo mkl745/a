@@ -6,7 +6,7 @@ Reads a JSON config (see docs/toolchain.example.json) that points at locally ava
 *Android-host* toolchain pieces and produces:
 
   app/src/main/assets/toolchain/manifest.json     component list + SHA-256 + sizes
-  app/src/main/assets/toolchain/<id>[-<abi>].tgz
+  app/src/main/assets/toolchain/<id>[-<abi>].tlzma
   app/src/main/jniLibs/<abi>/lib*.so               native executables (aapt2, Dart, gen_snapshot)
 
 Architecture-independent components (Kotlin compiler, R8, ECJ, android.jar, Maven repos)
@@ -21,15 +21,17 @@ Use --allow-host-binaries only to produce a desktop test bundle.
 Python 3.8+, standard library only. Runs on Linux/macOS/Windows.
 """
 import argparse
-import gzip
 import hashlib
 import io
 import json
+import lzma
 import os
 import shutil
 import struct
 import sys
 import tarfile
+import tempfile
+import zipfile
 
 ABI_MACHINE = {"arm64-v8a": (183, True), "armeabi-v7a": (40, False), "x86_64": (62, True), "x86": (3, False)}
 BIONIC_INTERPRETERS = {"/system/bin/linker64", "/system/bin/linker"}
@@ -40,7 +42,22 @@ ANDROID_SYSTEM_LIBS = {
     "libOpenMAXAL.so", "libmediandk.so", "libvulkan.so", "libnativewindow.so", "libsync.so",
     "libcamera2ndk.so", "libaaudio.so", "libamidi.so", "libbinder_ndk.so", "libneuralnetworks.so",
 }
-KOTLIN_LIB_EXCLUDE = ("-sources.jar", "js", "wasm", "kotlin-test", "kotlin-native", "kapt", "annotation-processing")
+# Only what the engine runs or passes to kotlinc (see KotlinDistribution in engine-core):
+# the compiler classpath, the Compose/Parcelize/Serialization plugins and runtime shims.
+# Everything else in kotlinc/lib (scripting, main-kts, kapt, test libs, daemon, other
+# plugins) is ~13 MB that is never used.
+KOTLIN_LIB_KEEP = {
+    "kotlin-compiler.jar", "kotlin-stdlib.jar", "kotlin-reflect.jar", "kotlinx-coroutines-core-jvm.jar",
+    "annotations-13.0.jar", "trove4j.jar", "kotlin-script-runtime.jar",
+    "compose-compiler-plugin.jar", "parcelize-compiler.jar", "parcelize-runtime.jar",
+    "kotlinx-serialization-compiler-plugin.jar",
+    "kotlin-stdlib-jdk7.jar", "kotlin-stdlib-jdk8.jar", "kotlin-annotations-jvm.jar",
+}
+# Archives: tar -> LZMA ("alone" format, decoded by engine-core's LzmaInputStream). A 16 MiB
+# dictionary is within 3% of 64 MiB here and keeps the decoder's window small on phones.
+LZMA_FILTERS = [{"id": lzma.FILTER_LZMA1, "preset": 9, "dict_size": 16 << 20}]
+# Zip extra field ("MN") marking entries that were STORED in the original jar (see TarExtractor).
+ORIGINALLY_STORED_EXTRA = struct.pack("<HHB", 0x4E4D, 1, 0)
 
 
 def die(msg):
@@ -157,6 +174,53 @@ def check_jdk(home, abi):
 
 
 # ---------------------------------------------------------------- packaging
+class LzmaWriter(io.RawIOBase):
+    """Write-only stream that LZMA-compresses into another stream."""
+
+    def __init__(self, f):
+        self.f, self.c = f, lzma.LZMACompressor(format=lzma.FORMAT_ALONE, filters=LZMA_FILTERS)
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        self.f.write(self.c.compress(bytes(b)))
+        return len(b)
+
+    def close(self):
+        if not self.closed:
+            self.f.write(self.c.flush())
+        super().close()
+
+
+def stored_copy(jar):
+    """Returns a temp file with jar's entries re-written uncompressed, or None if the jar is not a
+    plain zip we can round-trip (then it is shipped unchanged). LZMA then compresses the class
+    files themselves (~2.5x smaller than the deflated jar); the installer re-deflates them."""
+    try:
+        src = zipfile.ZipFile(jar)
+        infos = src.infolist()
+    except (zipfile.BadZipFile, OSError):
+        return None
+    names = [i.filename for i in infos]
+    if len(set(names)) != len(names) or any(i.file_size >= 0xFFFFFFFF for i in infos) or src.comment:
+        return None
+    fd, tmp = tempfile.mkstemp(suffix=".jar")
+    os.close(fd)
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED, allowZip64=False) as out:
+        for i in infos:
+            n = zipfile.ZipInfo(i.filename, i.date_time)
+            n.external_attr, n.compress_type = i.external_attr, zipfile.ZIP_STORED
+            if i.compress_type == zipfile.ZIP_STORED and not i.is_dir():
+                n.extra = ORIGINALLY_STORED_EXTRA
+            out.writestr(n, src.read(i))
+    # Round-trip check: same entries, same CRCs.
+    with zipfile.ZipFile(tmp) as chk:
+        if [(i.filename, i.CRC) for i in chk.infolist()] != [(i.filename, i.CRC) for i in infos] or chk.testzip():
+            die("stored copy of %s does not round-trip" % jar)
+    return tmp
+
+
 class Hashing(io.RawIOBase):
     def __init__(self, f):
         self.f, self.h, self.n = f, hashlib.sha256(), 0
@@ -204,26 +268,34 @@ def add_tree(tar, src, arcname, abi, allow_host, filt=None):
             full = resolved
         if abi:
             check_elf(full, abi, allow_host)
-        ti = tar.gettarinfo(full, arc)
+        mode = 0o755 if os.access(full, os.X_OK) else 0o644
+        stored = stored_copy(full) if arc.endswith(".jar") else None
+        ti = tar.gettarinfo(stored or full, arc)
         ti.mtime, ti.uid, ti.gid, ti.uname, ti.gname = 0, 0, 0, "", ""
-        ti.mode = 0o755 if os.access(full, os.X_OK) else 0o644
-        with open(full, "rb") as f:
-            tar.addfile(ti, f)
+        ti.mode = mode
+        if stored:
+            ti.pax_headers = {"MNBE.repack": "1"}
+        try:
+            with open(stored or full, "rb") as f:
+                tar.addfile(ti, f)
+        finally:
+            if stored:
+                os.unlink(stored)
         total += ti.size
     return total
 
 
 def write_component(out_dir, cid, abi, install_dir, entries, allow_host, optional=False):
     """entries: list of (src, arcname, filter). Returns manifest entry."""
-    # ".tgz", not ".tar.gz": Android asset packaging treats *.gz assets specially (they did not
-    # survive under their original names), which would break AssetManager.open(manifest name).
-    name = cid + ("-" + abi if abi else "") + ".tgz"
+    # Never "*.gz": Android asset packaging treats *.gz assets specially (they did not survive
+    # under their original names), which would break AssetManager.open(manifest name).
+    name = cid + ("-" + abi if abi else "") + ".tlzma"
     path = os.path.join(out_dir, name)
     installed = 0
     with open(path, "wb") as raw:
         hashing = Hashing(raw)
-        with gzip.GzipFile(fileobj=hashing, mode="wb", compresslevel=9, mtime=0) as gz:
-            with tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+        with LzmaWriter(hashing) as lz:
+            with tarfile.open(fileobj=lz, mode="w|", format=tarfile.PAX_FORMAT) as tar:
                 for src, arc, filt in entries:
                     if not os.path.exists(src):
                         die("missing input for %s: %s" % (cid, src))
@@ -274,7 +346,7 @@ def main():
     # --- architecture independent
     kotlin_lib = os.path.join(p(cfg["kotlinHome"]), "lib")
     comps.append(write_component(assets, "kotlinc", None, "kotlinc", [
-        (kotlin_lib, "lib", lambda rel: rel.endswith(".jar") and "/" not in rel and not any(x in rel for x in KOTLIN_LIB_EXCLUDE)),
+        (kotlin_lib, "lib", lambda rel: rel in KOTLIN_LIB_KEEP),
         (os.path.join(p(cfg["kotlinHome"]), "build.txt"), "build.txt", None),
     ], a.allow_host_binaries))
     comps.append(write_component(assets, "r8", None, "r8", [(p(cfg["r8Jar"]), "r8.jar", None)], a.allow_host_binaries))

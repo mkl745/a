@@ -5,6 +5,7 @@ import com.mobilenative.buildengine.core.util.CancellationToken
 import com.mobilenative.buildengine.core.util.Hashing
 import com.mobilenative.buildengine.core.util.IO_BUFFER
 import com.mobilenative.buildengine.core.util.Json
+import com.mobilenative.buildengine.core.util.LzmaInputStream
 import com.mobilenative.buildengine.core.util.arr
 import com.mobilenative.buildengine.core.util.deleteRecursivelySafe
 import com.mobilenative.buildengine.core.util.formatBytes
@@ -19,6 +20,10 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 
 /** Describes the toolchain bundle embedded in the APK (assets/toolchain/manifest.json). */
@@ -108,7 +113,7 @@ object ElfInspector {
 /**
  * Installs the embedded toolchain into app-private storage:
  *  1. selects the ABI, 2. checks free storage, 3. streams each archive through
- *  SHA-256 + gunzip + untar (never fully in RAM), 4. verifies the digest, 5. records a
+ *  SHA-256 + LZMA/gzip + untar (never fully in RAM; components in parallel), 4. verifies the digest, 5. records a
  *  per-file SHA-256 index used for later deep verification, 6. verifies native executables.
  */
 class ToolchainInstaller(
@@ -150,20 +155,45 @@ class ToolchainInstaller(
             throw InsufficientResourcesException("Not enough free storage to install the build toolchain: " +
                 "need ${formatBytes(required)}, available ${formatBytes(free)}.")
         }
-        val installed = ArrayList<String>()
         val skipped = needed.filter { isInstalled(it) }.map { it.id }
         val total = pending.sumOf { maxOf(it.installedSize, 1) }.toFloat().coerceAtLeast(1f)
-        var done = 0L
-        for (c in pending) {
-            cancel.throwIfCancelled()
-            log("Installing ${c.id}${c.abi?.let { " ($it)" } ?: ""} — ${formatBytes(c.installedSize)}")
-            val base = done
-            installComponent(c) { bytes -> progress((base + bytes) / total, "Extracting ${c.id}") }
-            done += maxOf(c.installedSize, 1)
-            installed += c.id
+        // LZMA decoding is CPU bound: extract components concurrently (largest first, so the
+        // longest one starts immediately). Progress = bytes extracted across all components.
+        val extracted = AtomicLong()
+        val ordered = pending.sortedByDescending { it.archiveSize }
+        val threads = minOf(ordered.size, maxOf(1, Runtime.getRuntime().availableProcessors() - 1), 3)
+        val installed = java.util.Collections.synchronizedList(ArrayList<String>())
+        if (threads <= 1) {
+            for (c in ordered) installOne(c, extracted, total, installed)
+        } else {
+            val pool = Executors.newFixedThreadPool(threads) { r -> Thread(r, "toolchain-install").apply { isDaemon = true } }
+            try {
+                val futures = ordered.map { c -> pool.submit(Callable { installOne(c, extracted, total, installed) }) }
+                var failure: Throwable? = null
+                for (f in futures) {
+                    try { f.get() } catch (e: ExecutionException) {
+                        if (failure == null) failure = e.cause ?: e // let the others finish, report the first error
+                    }
+                }
+                failure?.let { throw it }
+            } finally {
+                pool.shutdownNow()
+            }
         }
         progress(1f, "Toolchain ready")
-        return InstallReport(abi, installed, skipped, emptyList())
+        return InstallReport(abi, installed.toList(), skipped, emptyList())
+    }
+
+    private fun installOne(c: ToolchainManifest.Component, extracted: AtomicLong, total: Float, installed: MutableList<String>) {
+        cancel.throwIfCancelled()
+        log("Installing ${c.id}${c.abi?.let { " ($it)" } ?: ""} — ${formatBytes(c.installedSize)}")
+        var mine = 0L
+        installComponent(c) { bytes ->
+            val all = extracted.addAndGet(bytes - mine)
+            mine = bytes
+            progress(all / total, "Extracting ${c.id}")
+        }
+        installed += c.id
     }
 
     private fun installComponent(c: ToolchainManifest.Component, onBytes: (Long) -> Unit) {
@@ -177,12 +207,15 @@ class ToolchainInstaller(
         try {
             openArchive(c.archive).use { raw ->
                 val digesting = DigestInputStream(BufferedInputStream(raw, IO_BUFFER), md)
-                val payload: InputStream = if (c.archive.endsWith(".gz") || c.archive.endsWith(".tgz"))
-                    GZIPInputStream(digesting, IO_BUFFER) else digesting
+                val payload: InputStream = when {
+                    c.archive.endsWith(".tlzma") || c.archive.endsWith(".lzma") -> LzmaInputStream(digesting)
+                    c.archive.endsWith(".gz") || c.archive.endsWith(".tgz") -> GZIPInputStream(digesting, IO_BUFFER)
+                    else -> digesting
+                }
                 TarExtractor(cancel, onEntry = { _, size -> written += size; onBytes(written) },
                     onFileHashed = { path, sha -> index.append(sha).append("  ").append(path).append('\n') })
                     .extract(payload, tmpDir)
-                // Drain trailing bytes (tar padding / gzip trailer) so the digest covers the whole archive.
+                // Drain trailing bytes (tar padding / compressor trailer) so the digest covers the whole archive.
                 val buf = ByteArray(IO_BUFFER)
                 while (digesting.read(buf) >= 0) { /* drain */ }
             }

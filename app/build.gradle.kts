@@ -98,9 +98,9 @@ android {
     }
 
     androidResources {
-        // The toolchain archives are already gzip-compressed; storing them avoids double work
+        // The toolchain archives are already LZMA-compressed; storing them avoids double work
         // and lets AssetManager stream them.
-        noCompress += listOf("tgz")
+        noCompress += listOf("tlzma", "tgz")
     }
 }
 
