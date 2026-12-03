@@ -93,7 +93,9 @@
     <string name="sample_added">Added %1$s</string>
     <string name="settings_about">About</string>
     <string name="about_text">Planner %1$s (%2$s)\nBuilt with %3$s</string>
-    <string name="crash_title">Planner crashed last time</string>
+    <string name="crash_title">Planner crashed</string>
+    <string name="action_share_report">Share</string>
+    <string name="action_restart">Restart</string>
     <string name="crash_copied">Crash report copied</string>
     <string name="action_copy">Copy</string>
     <string name="backup_subject">Planner backup</string>

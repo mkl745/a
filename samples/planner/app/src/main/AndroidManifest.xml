@@ -21,6 +21,8 @@
             android:parentActivityName=".ui.MainActivity" />
         <activity android:name=".ui.SearchActivity" android:label="@string/title_search"
             android:parentActivityName=".ui.MainActivity" android:windowSoftInputMode="adjustResize|stateVisible" />
+        <activity android:name=".CrashActivity" android:process=":crash" android:label="@string/crash_title"
+            android:theme="@android:style/Theme.Material.Light" android:excludeFromRecents="true" />
         <activity android:name=".ui.SettingsActivity" android:label="@string/title_settings"
             android:parentActivityName=".ui.MainActivity" />
     </application>

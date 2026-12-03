@@ -202,6 +202,52 @@ jobs:
           path: dist/
 
   # ---------------------------------------------------------------------------
+  # Planner UI smoke: install the engine-built planner APKs (debug + R8 release)
+  # on an emulator, tap through Settings and the other screens, and report any
+  # crash trace as an error annotation.
+  # ---------------------------------------------------------------------------
+  planner-ui:
+    name: Planner UI smoke (emulator)
+    needs: engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-test-output
+          path: host-out
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build tools (aapt2)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;$BUILD_TOOLS" > /dev/null
+          echo "AAPT2=$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" >> "$GITHUB_ENV"
+          ls -l host-out/planner-debug host-out/planner-release
+      - name: Drive planner on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 scripts/ci/planner-ui-smoke.py host-out/planner-debug/*.apk host-out/planner-release/*.apk
+      - name: Upload UI smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: planner-ui-smoke
+          path: |
+            planner-ui-smoke.log
+            logcat.txt
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
   # Tags v*: publish the APKs as a GitHub release.
   # ---------------------------------------------------------------------------
   release:
