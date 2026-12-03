@@ -163,7 +163,9 @@ jobs:
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --print-certs "dist/mobile-native-build-engine-${{ matrix.abi }}.apk"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging "dist/mobile-native-build-engine-${{ matrix.abi }}.apk" | head -4
           ls -l dist
-          echo "### ${{ matrix.abi }}: $(du -h dist/*.apk | cut -f1) APK" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify APK contents (embedded toolchain, ABI)
+        run: python3 scripts/ci/verify-apk.py "dist/mobile-native-build-engine-${{ matrix.abi }}.apk" ${{ matrix.abi }}
 
       - uses: actions/upload-artifact@v4
         with:
