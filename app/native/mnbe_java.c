@@ -25,6 +25,11 @@
 #include <string.h>
 #include <unistd.h>
 
+/* The NDK's jni.h stops at JNI_VERSION_1_6 (Dalvik/ART); the bundled HotSpot accepts 1.8. */
+#ifndef JNI_VERSION_1_8
+#define JNI_VERSION_1_8 0x00010008
+#endif
+
 typedef jint (JNICALL *CreateJavaVM_t)(JavaVM **, void **, void *);
 
 struct launch {
