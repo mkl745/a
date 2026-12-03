@@ -27,8 +27,10 @@ android {
         versionCode = providers.gradleProperty("mnbe.versionCode").orNull?.toInt() ?: 1
         versionName = providers.gradleProperty("mnbe.versionName").orNull ?: "1.0.0"
 
-        ndk {
-            abiFilters += singleAbi?.let { listOf(it) } ?: supportedAbis
+        // AGP forbids ndk.abiFilters together with ABI splits; with splits on, splits.abi.include
+        // restricts the ABIs instead.
+        if (singleAbi != null || universalApk) {
+            ndk { abiFilters += singleAbi?.let { listOf(it) } ?: supportedAbis }
         }
     }
 
