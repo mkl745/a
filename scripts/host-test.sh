@@ -55,6 +55,10 @@ common=(--toolchain "$WORK/root" --native-dir "$WORK/jni/x86_64" "${launcher[@]}
 echo "== debug APK";   mnbe --project "$here/samples/hello" "${common[@]}" --out "$WORK/out/debug"
 echo "== release APK"; mnbe --project "$here/samples/hello" "${common[@]}" --variant release --out "$WORK/out/release"
 echo "== release AAB"; mnbe --project "$here/samples/hello" "${common[@]}" --variant release --format aab --out "$WORK/out/aab"
+echo "== planner (multi-module, Kotlin + Java): debug + release APK"
+mnbe --project "$here/samples/planner" "${common[@]}" --out "$WORK/out/planner-debug"
+mnbe --project "$here/samples/planner" "${common[@]}" --variant release --out "$WORK/out/planner-release"
+"$AAPT2" dump badging "$WORK"/out/planner-release/*.apk | head -2
 echo "== compile errors must be reported"
 if mnbe --project "$here/samples/broken" "${common[@]}" --out "$WORK/out/broken"; then
   echo "FAIL: broken sample built"; exit 1

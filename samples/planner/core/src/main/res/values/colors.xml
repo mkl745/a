@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="priority_low">#FF78909C</color>
+    <color name="priority_normal">#FF42A5F5</color>
+    <color name="priority_high">#FFFFA726</color>
+    <color name="priority_urgent">#FFEF5350</color>
+
+    <color name="project_teal">#FF26A69A</color>
+    <color name="project_indigo">#FF5C6BC0</color>
+    <color name="project_pink">#FFEC407A</color>
+    <color name="project_amber">#FFFFB300</color>
+    <color name="project_green">#FF66BB6A</color>
+    <color name="project_slate">#FF607D8B</color>
+</resources>

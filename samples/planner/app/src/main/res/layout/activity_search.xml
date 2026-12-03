@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+    <EditText android:id="@+id/query" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_margin="@dimen/screen_padding" android:hint="@string/search_hint" android:inputType="text"
+        android:imeOptions="actionSearch" android:drawableStart="@drawable/ic_search" android:drawablePadding="8dp"
+        android:drawableTint="?android:attr/textColorSecondary" android:importantForAutofill="no" />
+    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/screen_padding" android:layout_marginEnd="@dimen/screen_padding"
+        android:text="@string/empty_search" android:textColor="?android:attr/textColorSecondary" />
+    <ListView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:divider="@null" android:clipToPadding="false" android:paddingBottom="8dp" />
+</LinearLayout>

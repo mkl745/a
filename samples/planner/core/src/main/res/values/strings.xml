@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="priority_low">Low</string>
+    <string name="priority_normal">Normal</string>
+    <string name="priority_high">High</string>
+    <string name="priority_urgent">Urgent</string>
+
+    <string name="recurrence_none">Does not repeat</string>
+    <string name="recurrence_daily">Every day</string>
+    <string name="recurrence_weekdays">Every weekday</string>
+    <string name="recurrence_weekly">Every week</string>
+    <string name="recurrence_monthly">Every month</string>
+
+    <string name="error_title_empty">Give the task a title</string>
+    <string name="error_title_long">Keep the title under 120 characters</string>
+    <string name="error_tag_invalid">Tags may only use a–z, 0–9 and -</string>
+    <string name="error_due_invalid">Pick a due date after the year 2000</string>
+    <string name="error_recurrence_needs_due">Repeating tasks need a due date</string>
+    <string name="error_project_missing">That project no longer exists</string>
+    <string name="error_project_name_empty">Give the project a name</string>
+    <string name="error_project_name_taken">A project with that name already exists</string>
+    <string name="error_backup_format">This is not a Planner backup</string>
+    <string name="error_backup_version">This backup was made by a newer Planner</string>
+
+    <string name="due_today">Today</string>
+    <string name="due_tomorrow">Tomorrow</string>
+    <string name="due_yesterday">Yesterday</string>
+    <string name="due_overdue_days">%d days overdue</string>
+    <string name="due_in_days">In %d days</string>
+    <string name="inbox">Inbox</string>
+</resources>

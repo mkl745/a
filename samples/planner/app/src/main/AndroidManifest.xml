@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:name=".PlannerApp"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+        <activity android:name=".ui.MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ui.TaskListActivity" android:parentActivityName=".ui.MainActivity" />
+        <activity android:name=".ui.TaskEditorActivity" android:parentActivityName=".ui.TaskListActivity"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+        <activity android:name=".ui.ProjectsActivity" android:label="@string/title_projects"
+            android:parentActivityName=".ui.MainActivity" />
+        <activity android:name=".ui.SearchActivity" android:label="@string/title_search"
+            android:parentActivityName=".ui.MainActivity" android:windowSoftInputMode="adjustResize|stateVisible" />
+        <activity android:name=".ui.SettingsActivity" android:label="@string/title_settings"
+            android:parentActivityName=".ui.MainActivity" />
+    </application>
+</manifest>

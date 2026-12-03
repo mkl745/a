@@ -79,7 +79,8 @@ engine-core/  Pure Kotlin/JVM build engine (also runs on a desktop JVM for testi
   toolchain/  Manifest, streaming SHA-256 tar installer, ELF/ABI inspector, layout
   cli/        Desktop front end (`mnbe`) used for tests
 scripts/      prepare_toolchain.py (packages the bundle), host-test.sh
-samples/      hello (Kotlin+Java), broken (compile errors)
+samples/      hello (Kotlin+Java), planner (multi-module app + library), broken (compile errors);
+              zips/ holds ready-to-pick ZIPs of each
 docs/         TOOLCHAIN.md, toolchain.example.json
 ```
 
@@ -90,6 +91,14 @@ native libs) → apksig v1/v2/v3 signing → verification.
 Every tool runs as a separate process (a JVM started through `libmnbe_java.so`, or aapt2 from
 `nativeLibraryDir`). Only one build runs at a time. Before a build the app checks free storage and
 available RAM, and it sizes the JVM heap to the device.
+
+## Sample projects
+
+| Sample | What it exercises |
+|---|---|
+| `samples/hello` | Minimal app: one Kotlin activity and two Java classes, BuildConfig, R8 release |
+| `samples/planner` | A real multi-screen task planner. **`:app`** has a dashboard with custom-drawn Java views (completion ring, animated 7-day bar chart), a filterable/sortable task list with swipe-to-complete or delete plus undo, an editor with per-field validation errors, projects with progress bars, live search, and settings (light/dark theme, JSON backup through the Storage Access Framework). **`:core`** is an Android library with the SQLite schema and migrations, DAOs, a repository on a background thread, a search query language (`#tag p:high in:work due:week is:done`), recurrence rules, stats and JSON import/export. It uses framework APIs only (no AndroidX), mixes Kotlin and Java, edge-to-edge insets |
+| `samples/broken` | Must fail with compile errors at `MainActivity.kt:10` and `:11` |
 
 ## Building the app
 

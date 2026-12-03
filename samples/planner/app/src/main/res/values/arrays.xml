@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same order as TaskFilter.standard -->
+    <string-array name="filters">
+        <item>All tasks</item>
+        <item>Today &amp; overdue</item>
+        <item>Upcoming</item>
+        <item>Overdue</item>
+        <item>Completed</item>
+        <item>Inbox</item>
+    </string-array>
+    <!-- Same order as the Sort enum -->
+    <string-array name="sorts">
+        <item>Due date</item>
+        <item>Priority</item>
+        <item>Newest first</item>
+        <item>Title</item>
+    </string-array>
+    <string-array name="project_color_names">
+        <item>Teal</item>
+        <item>Indigo</item>
+        <item>Pink</item>
+        <item>Amber</item>
+        <item>Green</item>
+        <item>Slate</item>
+    </string-array>
+</resources>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- "Follow system": light here, dark in values-night. -->
+    <style name="AppTheme" parent="AppTheme.Light" />
+
+    <style name="AppTheme.Light" parent="@android:style/Theme.Material.Light.DarkActionBar">
+        <item name="android:colorPrimary">@color/brand</item>
+        <item name="android:colorPrimaryDark">@color/brand_dark</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/window_light</item>
+        <item name="plannerCard">@color/card_light</item>
+        <item name="plannerTrack">@color/track_light</item>
+    </style>
+
+    <style name="AppTheme.Dark" parent="@android:style/Theme.Material">
+        <item name="android:colorPrimary">@color/brand_dark</item>
+        <item name="android:colorPrimaryDark">@color/window_dark</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/window_dark</item>
+        <item name="plannerCard">@color/card_dark</item>
+        <item name="plannerTrack">@color/track_dark</item>
+    </style>
+
+    <style name="Card">
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:padding">@dimen/card_padding</item>
+        <item name="android:elevation">2dp</item>
+    </style>
+    <style name="StatNumber">
+        <item name="android:textSize">@dimen/stat_number</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">?android:attr/textColorPrimary</item>
+    </style>
+    <style name="SectionTitle">
+        <item name="android:textAppearance">?android:attr/textAppearanceMedium</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:layout_marginTop">@dimen/gap</item>
+        <item name="android:layout_marginBottom">8dp</item>
+    </style>
+</resources>

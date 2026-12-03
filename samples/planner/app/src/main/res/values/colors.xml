@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#FF3949AB</color>
+    <color name="brand_dark">#FF283593</color>
+    <color name="accent">#FFFF7043</color>
+    <color name="launcher_background">#FF3949AB</color>
+    <color name="card_light">#FFFFFFFF</color>
+    <color name="card_dark">#FF263238</color>
+    <color name="window_light">#FFF3F4F8</color>
+    <color name="window_dark">#FF121417</color>
+    <color name="track_light">#FFE0E3EB</color>
+    <color name="track_dark">#FF37474F</color>
+</resources>

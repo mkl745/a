@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:padding="@dimen/screen_padding">
+    <LinearLayout style="@style/Card" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <EditText android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:hint="@string/hint_title" android:inputType="textCapSentences" android:maxLength="200" android:importantForAutofill="no" />
+        <EditText android:id="@+id/notes" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:hint="@string/hint_notes" android:inputType="textCapSentences|textMultiLine" android:minLines="2"
+            android:gravity="top" android:importantForAutofill="no" />
+
+        <TextView style="@style/SectionTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/label_priority" />
+        <Spinner android:id="@+id/priority" android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+        <TextView style="@style/SectionTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/label_project" />
+        <Spinner android:id="@+id/project" android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+        <TextView style="@style/SectionTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/label_due" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:id="@+id/due" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:textAppearance="?android:attr/textAppearanceMedium" />
+            <Button android:id="@+id/pick_date" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/action_pick_date" />
+            <Button android:id="@+id/clear_date" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/action_clear_date" />
+        </LinearLayout>
+
+        <TextView style="@style/SectionTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/label_repeat" />
+        <Spinner android:id="@+id/repeat" android:layout_width="match_parent" android:layout_height="wrap_content" />
+        <TextView android:id="@+id/repeat_error" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textColor="@color/priority_urgent" android:visibility="gone" />
+
+        <EditText android:id="@+id/tags" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/gap" android:hint="@string/hint_tags" android:inputType="text" android:importantForAutofill="no" />
+
+        <Button android:id="@+id/save" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/gap" android:text="@string/action_save" android:backgroundTint="@color/accent" android:textColor="#FFFFFFFF" />
+    </LinearLayout>
+</ScrollView>

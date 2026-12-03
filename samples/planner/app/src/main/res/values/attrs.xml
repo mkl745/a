@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Theme attributes: surfaces follow the app theme, not just the system night mode. -->
+    <attr name="plannerCard" format="color" />
+    <attr name="plannerTrack" format="color" />
+
+    <declare-styleable name="WeeklyChartView">
+        <attr name="barColor" format="color" />
+        <attr name="highlightColor" format="color" />
+        <attr name="labelColor" format="color" />
+    </declare-styleable>
+    <declare-styleable name="ProgressRingView">
+        <attr name="ringColor" format="color" />
+        <attr name="trackColor" format="color" />
+        <attr name="ringWidth" format="dimension" />
+        <attr name="centerTextColor" format="color" />
+    </declare-styleable>
+</resources>

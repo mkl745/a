@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:padding="@dimen/screen_padding">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <LinearLayout style="@style/Card" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/settings_theme" android:textStyle="bold" />
+            <RadioGroup android:id="@+id/theme" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <RadioButton android:id="@+id/theme_system" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/theme_system" />
+                <RadioButton android:id="@+id/theme_light" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/theme_light" />
+                <RadioButton android:id="@+id/theme_dark" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/theme_dark" />
+            </RadioGroup>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="@dimen/gap"
+                android:text="@string/settings_sort" android:textStyle="bold" />
+            <Spinner android:id="@+id/sort" android:layout_width="match_parent" android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/gap" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/settings_data" android:textStyle="bold" />
+            <Button android:id="@+id/export" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/action_export" />
+            <Button android:id="@+id/share" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/action_share" />
+            <Button android:id="@+id/import_file" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/action_import" />
+            <Button android:id="@+id/sample" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/action_sample_data" />
+            <Button android:id="@+id/clear_completed" style="?android:attr/buttonBarButtonStyle" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="@string/action_clear_completed" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/gap" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/settings_about" android:textStyle="bold" />
+            <TextView android:id="@+id/about" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp"
+                android:text="@string/build_note" android:textColor="?android:attr/textColorSecondary" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
