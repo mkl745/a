@@ -6,6 +6,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// ABIs the embedded toolchain is built for. `-Pmnbe.abi=arm64-v8a` builds a single-ABI APK whose
+// assets only contain that ABI's JRE (ABI splits can only split jniLibs, not assets), which is
+// how CI produces the per-ABI release APKs.
+val supportedAbis = listOf("arm64-v8a", "armeabi-v7a")
+val singleAbi: String? = providers.gradleProperty("mnbe.abi").orNull?.also {
+    require(it in supportedAbis) { "mnbe.abi must be one of $supportedAbis, was '$it'" }
+}
+val universalApk = providers.gradleProperty("mnbe.universalApk").orNull == "true"
+
 android {
     namespace = "com.mobilenative.buildengine"
     compileSdk = 36
@@ -15,22 +24,21 @@ android {
         applicationId = "com.mobilenative.buildengine"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = providers.gradleProperty("mnbe.versionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("mnbe.versionName").orNull ?: "1.0.0"
 
         ndk {
-            // Only the ABIs the embedded toolchain is built for.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += singleAbi?.let { listOf(it) } ?: supportedAbis
         }
     }
 
-    // Per-ABI APKs keep the download small: each one only carries its own toolchain binaries.
+    // Without -Pmnbe.abi: one APK per ABI for the native libraries (or one universal APK).
     splits {
         abi {
-            isEnable = providers.gradleProperty("mnbe.universalApk").orNull != "true"
+            isEnable = singleAbi == null && !universalApk
             reset()
-            include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = providers.gradleProperty("mnbe.universalApk").orNull == "true"
+            include(*supportedAbis.toTypedArray())
+            isUniversalApk = false
         }
     }
 

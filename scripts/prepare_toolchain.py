@@ -33,6 +33,13 @@ import tarfile
 
 ABI_MACHINE = {"arm64-v8a": (183, True), "armeabi-v7a": (40, False), "x86_64": (62, True), "x86": (3, False)}
 BIONIC_INTERPRETERS = {"/system/bin/linker64", "/system/bin/linker"}
+# Libraries an app process may link against on every supported Android version (NDK stable APIs).
+ANDROID_SYSTEM_LIBS = {
+    "libc.so", "libm.so", "libdl.so", "liblog.so", "libz.so", "libandroid.so", "libjnigraphics.so",
+    "libstdc++.so", "libEGL.so", "libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so", "libOpenSLES.so",
+    "libOpenMAXAL.so", "libmediandk.so", "libvulkan.so", "libnativewindow.so", "libsync.so",
+    "libcamera2ndk.so", "libaaudio.so", "libamidi.so", "libbinder_ndk.so", "libneuralnetworks.so",
+}
 KOTLIN_LIB_EXCLUDE = ("-sources.jar", "js", "wasm", "kotlin-test", "kotlin-native", "kapt", "annotation-processing")
 
 
@@ -107,6 +114,45 @@ def check_elf(path, abi, allow_host):
     glibc = [n for n in needed if n.startswith("libc.so.") or n.startswith("ld-linux") or n in ("libpthread.so.0", "libdl.so.2", "libm.so.6")]
     if glibc:
         die("%s links against glibc libraries %s; rebuild it for Android (Bionic)" % (path, ", ".join(glibc)))
+    # Android 5+ only runs position-independent executables: e_type must be ET_DYN (3), not ET_EXEC (2).
+    with open(path, "rb") as f:
+        head = f.read(18)
+    e_type = struct.unpack_from("<H" if head[5] == 1 else ">H", head, 16)[0]
+    if e_type == 2:
+        die("%s is a non-PIE executable (ET_EXEC); Android only runs position-independent executables" % path)
+
+
+# Loaded by every compiler run (class loading, jimage, zip/jar access, NIO, launcher support).
+JVM_CORE_LIBS = {"libjvm.so", "libjava.so", "libjimage.so", "libzip.so", "libnio.so", "libnet.so", "libjli.so", "libverify.so"}
+
+
+def check_jdk(home, abi):
+    """The embedded JVM is loaded with dlopen(<jdk>/lib/server/libjvm.so) and LD_LIBRARY_PATH=lib:lib/server:lib/jli.
+    Every DT_NEEDED of libjvm.so and the other JVM_CORE_LIBS must be inside the JDK or a public Android system library; for other
+    libraries a missing dependency only matters if they are ever loaded (e.g. AWT), so it is a warning."""
+    libjvm = os.path.join(home, "lib", "server", "libjvm.so")
+    if not os.path.isfile(libjvm):
+        die("%s: lib/server/libjvm.so not found (the launcher loads exactly this file)" % home)
+    present, elfs = set(), []
+    for dirpath, _, filenames in os.walk(home):
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            info = elf_info(full)
+            if info is not None:
+                present.add(name)
+                elfs.append((full, info[3]))
+    warned = 0
+    for full, needed in elfs:
+        missing = [n for n in needed if n not in present and n not in ANDROID_SYSTEM_LIBS]
+        if not missing:
+            continue
+        if os.path.basename(full) in JVM_CORE_LIBS:
+            die("%s needs %s, which is neither in the JDK nor a public Android library" % (full, ", ".join(missing)))
+        warned += 1
+        print("  warning: %s needs %s (only a problem if the JVM loads it)" % (os.path.relpath(full, home), ", ".join(missing)))
+    print("  jdk-%s: libjvm.so dependencies OK (%d ELF files, %d with optional missing deps)" % (abi, len(elfs), warned))
 
 
 # ---------------------------------------------------------------- packaging
@@ -240,6 +286,8 @@ def main():
     for abi, spec in sorted(cfg["abis"].items()):
         if abi not in ABI_MACHINE:
             die("unknown ABI %s" % abi)
+        if not a.allow_host_binaries:
+            check_jdk(p(spec["jdk"]), abi)
         comps.append(write_component(assets, "jdk", abi, "jdk", [(p(spec["jdk"]), ".", None)], a.allow_host_binaries))
         libdir = os.path.join(jnilibs, abi)
         os.makedirs(libdir, exist_ok=True)

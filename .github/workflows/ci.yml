@@ -1,0 +1,192 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUILD_TOOLS: "36.0.0"
+  NDK_VERSION: "28.2.13676358"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Engine: compile engine-core with Gradle, then run the end-to-end host test
+  # (package a host toolchain -> install it like the app does -> build the
+  # samples: debug APK, R8 release APK, AAB, compile-error reporting).
+  # ---------------------------------------------------------------------------
+  engine:
+    name: Engine (host test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "build-tools;$BUILD_TOOLS" > /dev/null
+
+      - name: Cache toolchain inputs
+        uses: actions/cache@v4
+        with:
+          path: toolchain-build
+          key: toolchain-inputs-${{ hashFiles('scripts/ci/fetch-tools.sh') }}
+
+      - name: Fetch toolchain inputs
+        run: scripts/ci/fetch-tools.sh toolchain-build
+
+      - name: Compile engine-core (Gradle)
+        run: ./gradlew --no-daemon :engine-core:build
+
+      - name: Build host JVM launcher
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -fPIE -pie -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            -o "$RUNNER_TEMP/libmnbe_java.so" app/native/mnbe_java.c -ldl -lpthread
+
+      - name: Host test
+        env:
+          KOTLIN_HOME: ${{ github.workspace }}/toolchain-build/kotlinc
+          R8_JAR: ${{ github.workspace }}/toolchain-build/r8.jar
+          ECJ_JAR: ${{ github.workspace }}/toolchain-build/ecj.jar
+          WORK: ${{ runner.temp }}/mnbe-host-test
+        run: |
+          export AAPT2="$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2"
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-36/android.jar"
+          export LAMBDA_STUBS="$ANDROID_HOME/build-tools/$BUILD_TOOLS/core-lambda-stubs.jar"
+          export APKSIGNER_JAR="$ANDROID_HOME/build-tools/$BUILD_TOOLS/lib/apksigner.jar"
+          export LAUNCHER_SO="$RUNNER_TEMP/libmnbe_java.so"
+          scripts/host-test.sh
+
+      - name: Upload sample APKs and build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-test-output
+          path: ${{ runner.temp }}/mnbe-host-test/out
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # App: bundle the Android-host toolchain for one ABI and build the compiler
+  # app. One APK per ABI, because each carries that ABI's JRE in its assets.
+  # ---------------------------------------------------------------------------
+  app:
+    name: App APK (${{ matrix.abi }})
+    needs: engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Cache toolchain inputs
+        uses: actions/cache@v4
+        with:
+          path: toolchain-build
+          key: toolchain-inputs-${{ hashFiles('scripts/ci/fetch-tools.sh') }}
+
+      - name: Fetch toolchain inputs
+        run: scripts/ci/fetch-tools.sh toolchain-build
+
+      - name: Bundle toolchain (${{ matrix.abi }})
+        run: python3 scripts/ci/bundle-toolchain.py ${{ matrix.abi }} --tools toolchain-build --version "${GITHUB_SHA::12}"
+
+      - name: Release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MNBE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MNBE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MNBE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MNBE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            mkdir -p "$HOME/.gradle"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            {
+              echo "mnbe.storeFile=$RUNNER_TEMP/release.keystore"
+              echo "mnbe.storePassword=$STORE_PASSWORD"
+              echo "mnbe.keyAlias=$KEY_ALIAS"
+              echo "mnbe.keyPassword=${KEY_PASSWORD:-$STORE_PASSWORD}"
+            } >> "$HOME/.gradle/gradle.properties"
+            echo "Signing with the release keystore from secrets."
+          else
+            echo "::warning::MNBE_KEYSTORE_BASE64 is not set; the release APK is signed with this runner's debug key (fine for testing, but updates will not install over it)."
+          fi
+
+      - name: Build release APK
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease \
+            -Pmnbe.abi=${{ matrix.abi }} \
+            -Pmnbe.versionCode=${{ github.run_number }} \
+            -Pmnbe.versionName="1.0.${{ github.run_number }}"
+
+      - name: Collect outputs
+        run: |
+          mkdir -p dist
+          apk=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          cp "$apk" "dist/mobile-native-build-engine-${{ matrix.abi }}.apk"
+          cp app/build/outputs/mapping/release/mapping.txt "dist/mapping-${{ matrix.abi }}.txt" || true
+          cp app/src/main/assets/toolchain/manifest.json "dist/toolchain-manifest-${{ matrix.abi }}.json"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --print-certs "dist/mobile-native-build-engine-${{ matrix.abi }}.apk"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging "dist/mobile-native-build-engine-${{ matrix.abi }}.apk" | head -4
+          ls -l dist
+          echo "### ${{ matrix.abi }}: $(du -h dist/*.apk | cut -f1) APK" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.abi }}
+          path: dist/
+
+  # ---------------------------------------------------------------------------
+  # Tags v*: publish the APKs as a GitHub release.
+  # ---------------------------------------------------------------------------
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: dist
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.apk dist/*.txt --repo "$GITHUB_REPOSITORY" --generate-notes --title "$GITHUB_REF_NAME"
