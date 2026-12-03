@@ -82,6 +82,15 @@ android {
             // Toolchain executables (lib*.so) must exist as real files in nativeLibraryDir so
             // they can be exec()'d: extract them at install time instead of mapping from the APK.
             useLegacyPackaging = true
+            // AGP strips debug symbols from every .so in release builds. The toolchain executables
+            // are verified against the SHA-256 recorded by prepare_toolchain.py on first launch, so
+            // they must be packaged byte-for-byte (libmnbe_java.so is already built stripped).
+            keepDebugSymbols += listOf(
+                "**/libaapt2.so",
+                "**/libdart.so",
+                "**/libdartaotruntime.so",
+                "**/libgen_snapshot_*.so",
+            )
         }
         resources {
             excludes += listOf("META-INF/*.version", "META-INF/LICENSE*", "META-INF/NOTICE*", "kotlin/**.kotlin_builtins")

@@ -58,6 +58,17 @@ def main():
     for req in REQUIRED_NATIVES + sorted(manifest.get("nativeExecutables", {}).get(abi, {})):
         if req not in natives:
             problems.append("lib/%s/%s is missing" % (abi, req))
+    # The app re-hashes these after installation; anything that rewrites them during packaging
+    # (e.g. AGP's debug-symbol stripping) makes the toolchain fail verification on the device.
+    import hashlib
+    for so, sha in sorted(manifest.get("nativeExecutables", {}).get(abi, {}).items()):
+        entry = "lib/%s/%s" % (abi, so)
+        if sha and entry in names:
+            actual = hashlib.sha256(z.read(entry)).hexdigest()
+            if actual != sha:
+                problems.append("%s was modified during packaging (SHA-256 %s, manifest %s)" % (entry, actual[:12], sha[:12]))
+            else:
+                lines.append("%s: SHA-256 matches manifest" % entry)
     want_machine, want_class = MACHINE[abi]
     for n in natives:
         head = z.read("lib/%s/%s" % (abi, n))[:20]
