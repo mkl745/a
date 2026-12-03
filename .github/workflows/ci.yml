@@ -148,10 +148,14 @@ jobs:
 
       - name: Build release APK
         run: |
-          scripts/ci/run-logged.sh assemble ./gradlew --no-daemon :app:assembleRelease \
-            -Pmnbe.abi=${{ matrix.abi }} \
-            -Pmnbe.versionCode=${{ github.run_number }} \
-            -Pmnbe.versionName="1.0.${{ github.run_number }}"
+          build() {
+            scripts/ci/run-logged.sh assemble ./gradlew --no-daemon :app:assembleRelease \
+              -Pmnbe.abi=${{ matrix.abi }} \
+              -Pmnbe.versionCode=${{ github.run_number }} \
+              -Pmnbe.versionName="1.0.${{ github.run_number }}"
+          }
+          # Retry once, but only for transient repository/network failures.
+          build || { grep -qE "Could not resolve|could not resolve|was not found in any of the following sources|Connection reset|timed out" "$RUNNER_TEMP/logs/assemble.log" && { echo "Retrying after a resolution failure"; sleep 20; build; }; }
 
       - name: Collect outputs
         run: |

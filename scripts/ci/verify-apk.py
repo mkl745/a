@@ -48,6 +48,9 @@ def main():
         total += e.file_size
         lines.append("  %-28s %7.1f MB -> %s" % (c["archive"], e.file_size / 1e6, c["installDir"]))
 
+    assets = sorted(n for n in names if n.startswith("assets/toolchain/"))
+    lines.append("assets/toolchain: " + ", ".join("%s (%s, %.1f MB)" % (n[len("assets/toolchain/"):],
+                 "stored" if names[n].compress_type == zipfile.ZIP_STORED else "deflated", names[n].file_size / 1e6) for n in assets))
     abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/") and n.count("/") >= 2})
     if abis != [abi]:
         problems.append("native libraries for %s packed, expected only %s" % (abis, abi))

@@ -34,6 +34,7 @@ by the same installer the app runs on first launch:
 | Compile errors are reported with file:line:col and the build fails | ✅ |
 | `ndk.abiFilters` honoured; `.so` stored and 16 KiB aligned | ✅ |
 | Toolchain bundle: SHA-256 verified streaming install, corrupted-archive rejection, tamper detection, skip on second launch | ✅ |
+| **CI (GitHub Actions):** Gradle/AGP builds the app for arm64-v8a and armeabi-v7a with the Android-host toolchain bundled. The toolchain passes the Bionic, ABI and JRE-dependency checks, the NDK-built launcher compiles, and the APK contents are verified | ✅ |
 | **Self-build:** the engine compiled *this app* (Compose, 59 AndroidX/Kotlin libraries, Compose compiler plugin) into a 1.8 MB R8 release APK on a 2-CPU / 3 GB machine | ✅ 142–185 s |
 
 **Not verified yet (no Android device or ARM toolchain binaries were available in the build
@@ -47,9 +48,6 @@ environment):**
   embedding), but Dart VM and `gen_snapshot` binaries built for an *Android host* do not exist as
   prebuilts. Without them the backend reports a clear error instead of pretending to build. See
   [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md).
-* Building the app itself with Gradle/AGP. Google's Maven and Gradle hosts were unreachable from
-  the build environment. The app's Kotlin/Compose sources *were* compiled by the engine itself
-  (self-build above).
 
 ## Supported project features
 
@@ -111,6 +109,28 @@ available RAM, and it sizes the JVM heap to the device.
 
    ABI splits produce one APK per ABI (`app-arm64-v8a-release.apk`, `app-armeabi-v7a-release.apk`).
    Each one carries only its own native toolchain.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push, pull request and manual dispatch:
+
+| Job | What it does |
+|---|---|
+| **Engine (host test)** | Compiles `engine-core` with Gradle. Then it builds the JVM launcher for the host and runs `scripts/host-test.sh`: it packages a host toolchain, installs it through the same installer the app uses on first launch, and builds the samples (debug APK, R8 release APK, AAB, and a compile-error case that must fail). Sample APKs and logs are uploaded as `host-test-output`. |
+| **App APK (arm64-v8a / armeabi-v7a)** | `scripts/ci/fetch-tools.sh` downloads and caches the toolchain inputs: kotlinc 2.2.21 and Android-host aapt2 37.0.0 (both SHA-256 pinned), R8 8.11.x, ECJ 4.6.1, and an Android OpenJDK 17 JRE. `scripts/ci/bundle-toolchain.py` runs `prepare_toolchain.py` for that ABI, which enforces the Bionic, ABI, PIE and JRE-dependency checks. Then `./gradlew :app:assembleRelease -Pmnbe.abi=<abi>` builds the app, including the NDK-built `libmnbe_java.so`. `scripts/ci/verify-apk.py` checks that the toolchain archives and native executables are inside the APK. The output is uploaded as `app-<abi>` (APK, R8 mapping, toolchain manifest). |
+| **GitHub release** | On `v*` tags, attaches the APKs and mappings to a GitHub release. |
+
+**Release signing.** Set these repository secrets: `MNBE_KEYSTORE_BASE64` (`base64 -w0 release.jks`),
+`MNBE_STORE_PASSWORD`, `MNBE_KEY_ALIAS` and `MNBE_KEY_PASSWORD`. Without them, the release APK is signed
+with the runner's throwaway debug key and CI shows a warning. Such an APK installs fine, but later builds
+can't be installed over it as updates.
+
+There is one APK per ABI because each embeds that ABI's JRE in its assets, and ABI splits can only
+split `lib/`. Each APK is about 170 MB.
+
+Not yet in the CI bundle: an offline Maven repository (AndroidX, Compose, etc.). Until one is added
+through `mavenRepos`, the app builds projects that use only the Android SDK, Kotlin and local
+`libs/` jars/AARs. Projects with remote dependencies fail with a clear "not bundled" error.
 
 ## Testing on a desktop
 

@@ -6,7 +6,7 @@ Reads a JSON config (see docs/toolchain.example.json) that points at locally ava
 *Android-host* toolchain pieces and produces:
 
   app/src/main/assets/toolchain/manifest.json     component list + SHA-256 + sizes
-  app/src/main/assets/toolchain/<id>[-<abi>].tar.gz
+  app/src/main/assets/toolchain/<id>[-<abi>].tgz
   app/src/main/jniLibs/<abi>/lib*.so               native executables (aapt2, Dart, gen_snapshot)
 
 Architecture-independent components (Kotlin compiler, R8, ECJ, android.jar, Maven repos)
@@ -215,7 +215,9 @@ def add_tree(tar, src, arcname, abi, allow_host, filt=None):
 
 def write_component(out_dir, cid, abi, install_dir, entries, allow_host, optional=False):
     """entries: list of (src, arcname, filter). Returns manifest entry."""
-    name = cid + ("-" + abi if abi else "") + ".tar.gz"
+    # ".tgz", not ".tar.gz": Android asset packaging treats *.gz assets specially (they did not
+    # survive under their original names), which would break AssetManager.open(manifest name).
+    name = cid + ("-" + abi if abi else "") + ".tgz"
     path = os.path.join(out_dir, name)
     installed = 0
     with open(path, "wb") as raw:

@@ -70,10 +70,10 @@ binaries can't end up in the APK by mistake.
    This writes:
 
    * `app/src/main/assets/toolchain/manifest.json` with the components, SHA-256 checksums, archive and installed sizes, and native-executable hashes per ABI
-   * `app/src/main/assets/toolchain/<id>[-<abi>].tar.gz`, deterministic archives with sorted entries, fixed mtimes and no owners
+   * `app/src/main/assets/toolchain/<id>[-<abi>].tgz`, deterministic archives with sorted entries, fixed mtimes and no owners
    * `app/src/main/jniLibs/<abi>/lib*.so`
 
-3. Build the app (`./gradlew :app:assembleRelease`). Tar.gz assets are stored uncompressed (`noCompress`) so they can be streamed.
+3. Build the app (`./gradlew :app:assembleRelease`). The `.tgz` assets are stored uncompressed (`noCompress`) so they can be streamed.
 
 ## First launch (what `EmbeddedToolchain` / `ToolchainInstaller` do)
 
