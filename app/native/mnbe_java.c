@@ -25,6 +25,12 @@
 #include <string.h>
 #include <unistd.h>
 
+#if defined(__ANDROID__) && defined(__aarch64__)
+#include <malloc.h>
+#include <sys/prctl.h>
+#include <sys/system_properties.h>
+#endif
+
 /* The NDK's jni.h stops at JNI_VERSION_1_6 (Dalvik/ART); the bundled HotSpot accepts 1.8. */
 #ifndef JNI_VERSION_1_8
 #define JNI_VERSION_1_8 0x00010008
@@ -40,6 +46,46 @@ struct launch {
     char **argv;
     int exit_code;
 };
+
+#if defined(__ANDROID__) && defined(__aarch64__)
+/*
+ * Heap pointer tagging (Android 11+, arm64): bionic enables Top-Byte-Ignore tagging for every
+ * exec'd executable — the app's android:allowNativeHeapPointerTagging only covers the app
+ * process itself. malloc() then returns pointers with a tag in bits 56-63 and free() aborts
+ * with "Pointer tag for 0x... was truncated" when the tag is lost. HotSpot (which packs
+ * pointers into narrower fields in places) trips over this, so downgrade tagging to NONE
+ * before libjvm is loaded. Downgrading is explicitly supported; pointers allocated earlier
+ * are still untagged correctly on free().
+ */
+#define MNBE_M_BIONIC_SET_HEAP_TAGGING_LEVEL (-204) /* public mallopt option, Android 12+ */
+#define MNBE_M_SET_HEAP_TAGGING_LEVEL_R 8           /* android_mallopt opcode, Android 11 only */
+#define MNBE_M_HEAP_TAGGING_LEVEL_NONE 0
+#ifndef PR_GET_TAGGED_ADDR_CTRL
+#define PR_GET_TAGGED_ADDR_CTRL 56
+#endif
+
+static int device_sdk(void) {
+    char value[PROP_VALUE_MAX] = {0};
+    if (__system_property_get("ro.build.version.sdk", value) <= 0) return 0;
+    return atoi(value);
+}
+
+static void disable_heap_pointer_tagging(void) {
+    if (mallopt(MNBE_M_BIONIC_SET_HEAP_TAGGING_LEVEL, MNBE_M_HEAP_TAGGING_LEVEL_NONE) == 1) return;
+    if (device_sdk() == 30) {
+        /* Android 11 only exposes this through the (exported, but not in the NDK) android_mallopt. */
+        typedef int (*android_mallopt_t)(int, void *, size_t);
+        void *libc = dlopen("libc.so", RTLD_NOW);
+        android_mallopt_t am = libc ? (android_mallopt_t) dlsym(libc, "android_mallopt") : NULL;
+        int level = MNBE_M_HEAP_TAGGING_LEVEL_NONE;
+        if (am != NULL && am(MNBE_M_SET_HEAP_TAGGING_LEVEL_R, &level, sizeof(level))) return;
+    }
+    int ctrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
+    if (ctrl > 0 && (ctrl & 1)) {
+        fprintf(stderr, "mnbe_java: warning: could not disable heap pointer tagging (Android %d)\n", device_sdk());
+    }
+}
+#endif
 
 static void die(const char *msg) {
     fprintf(stderr, "mnbe_java: %s\n", msg);
@@ -140,6 +186,9 @@ static size_t parse_size(const char *s) {
 }
 
 int main(int argc, char **argv) {
+#if defined(__ANDROID__) && defined(__aarch64__)
+    disable_heap_pointer_tagging(); /* must run before libjvm is loaded */
+#endif
     struct launch l;
     memset(&l, 0, sizeof(l));
     l.options = calloc((size_t) argc + 4, sizeof(JavaVMOption));
