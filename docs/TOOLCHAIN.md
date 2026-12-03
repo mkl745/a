@@ -72,6 +72,14 @@ binaries can't end up in the APK by mistake.
    * `app/src/main/assets/toolchain/manifest.json` with the components, SHA-256 checksums, archive and installed sizes, and native-executable hashes per ABI
    * `app/src/main/assets/toolchain/<id>[-<abi>].tlzma`: deterministic tar archives (sorted entries, fixed mtimes, no owners), LZMA-compressed ("alone" format, 16 MiB dictionary). Jars inside are re-written with **stored** entries and tagged `MNBE.repack=1`. LZMA then compresses the class files themselves, about 2.5x better than the deflated jars (kotlinc: 73 MB as `.tgz` → 27 MB). The installer re-deflates these jars while extracting, so the size on the phone is unchanged.
    * Only the Kotlin jars the engine uses are packaged (`KOTLIN_LIB_KEEP`).
+   * Content no build can use is left out (`JAR_DROP`, `JDK_DROP`; the packager prints what it removed):
+     * android.jar `res/`: aapt2 links against `resources.arsc` only (android-sdk archive ~19.5 → ~7 MB).
+     * JNA/LZ4/Jansi binaries for other operating systems and CPUs inside kotlin-compiler.jar.
+     * The JDK's AWT, Java2D, font, sound and splash native libraries, plus headers, man pages and debug info. `lib/modules` is not modified. kotlinc does load 5 classes from java.desktop (`javax.swing.Icon`, `java.beans.PropertyChange*`), but none of them need native code. A kept library that links to a dropped one keeps it.
+   * Measured but not done:
+     * A larger LZMA dictionary saves only 0.9 MB on kotlinc, and the decoder would need much more memory.
+     * Only 0.6 MB of the compiler's JS/Wasm/Native classes are provably unreferenced.
+     * Removing JDK modules needs a re-linked `lib/modules`, which can't be checked without a device.
    * `app/src/main/jniLibs/<abi>/lib*.so`
 
 3. Build the app (`./gradlew :app:assembleRelease`). The `.tlzma` assets are stored uncompressed (`noCompress`) so they can be streamed.

@@ -26,6 +26,7 @@ import io
 import json
 import lzma
 import os
+import re
 import shutil
 import struct
 import sys
@@ -53,6 +54,30 @@ KOTLIN_LIB_KEEP = {
     "kotlinx-serialization-compiler-plugin.jar",
     "kotlin-stdlib-jdk7.jar", "kotlin-stdlib-jdk8.jar", "kotlin-annotations-jvm.jar",
 }
+# Entries removed from jars while they are repacked (see stored_copy). Each rule is safe by
+# construction, not by testing alone:
+#  - android.jar res/: framework drawables/layouts. aapt2 links against resources.arsc only, and
+#    kotlinc/ECJ/D8/R8 read classes only. ~11 MB of the android-sdk archive.
+#  - kotlin-compiler.jar natives: JNA/LZ4/Jansi binaries for other operating systems and CPUs.
+#    They can never be loaded on Android or on a Linux x86-64 host; the Linux arm/aarch64/x86-64
+#    files are kept so the libraries behave exactly as before.
+_FOREIGN_NATIVE = re.compile(
+    r"^(com/sun/jna/(darwin|win32|freebsd|openbsd|sunos|aix|linux-(armel|mips|ppc|riscv|s390|x86/|loongarch))"
+    r"|net/jpountz/util/(win32|darwin|linux/(i386|ppc64le|s390x))"
+    r"|org/fusesource/jansi/internal/native/(Windows|Mac|FreeBSD|Linux/(ppc64|x86/)))")
+JAR_DROP = [
+    (re.compile(r"^platforms/android-\d+/android\.jar$"), lambda n: n.startswith("res/")),
+    (re.compile(r"^lib/kotlin-compiler\.jar$"), lambda n: bool(_FOREIGN_NATIVE.match(n)) and not n.endswith(".class")),
+]
+# JDK files never used by a headless compiler JVM: AWT/Java2D/font/sound/splash natives (only loaded
+# when java.awt/javax.sound actually run; kotlinc touches javax.swing.Icon and java.beans only, which
+# need no native code), headers, man pages, demos, sources and debug info. lib/modules is untouched.
+JDK_DROP = re.compile(
+    r"^(include|man|demo|sample|jmods)/"
+    r"|^lib/(src\.zip|ct\.sym)$"
+    r"|\.(debuginfo|diz)$"
+    r"|^lib/lib(awt|awt_headless|awt_xawt|jawt|fontmanager|freetype|lcms|mlib_image|javajpeg|jsound|splashscreen)\.so$")
+
 # Archives: tar -> LZMA ("alone" format, decoded by engine-core's LzmaInputStream). A 16 MiB
 # dictionary is within 3% of 64 MiB here and keeps the decoder's window small on phones.
 LZMA_FILTERS = [{"id": lzma.FILTER_LZMA1, "preset": 9, "dict_size": 16 << 20}]
@@ -193,15 +218,53 @@ class LzmaWriter(io.RawIOBase):
         super().close()
 
 
-def stored_copy(jar):
+def jdk_filter(home):
+    """Filter for the JDK tree: drops JDK_DROP files, except any library a kept ELF file links to."""
+    elfs, dropped = {}, {}
+    for dirpath, _, filenames in os.walk(home):
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, home).replace(os.sep, "/")
+            if JDK_DROP.search(rel):
+                dropped[rel] = os.path.getsize(full) if os.path.isfile(full) else 0
+            elif os.path.isfile(full) and not os.path.islink(full):
+                info = elf_info(full)
+                if info is not None:
+                    elfs[rel] = info[3]
+    needed = {n for deps in elfs.values() for n in deps}
+    for rel in [r for r in dropped if os.path.basename(r) in needed]:
+        print("  jdk: keeping %s (a kept library links to it)" % rel)
+        del dropped[rel]
+    print("  jdk: leaving out %d files (%.1f MB): %s" % (len(dropped), sum(dropped.values()) / 1e6,
+                                                       ", ".join(sorted(os.path.basename(r) for r in dropped)[:20])))
+    sizes = []
+    for dirpath, _, filenames in os.walk(home):
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, home).replace(os.sep, "/")
+            if rel not in dropped and os.path.isfile(full) and not os.path.islink(full):
+                sizes.append((os.path.getsize(full), rel))
+    print("  jdk: largest kept files: " + ", ".join("%s %.1f MB" % (r, n / 1e6) for n, r in sorted(sizes, reverse=True)[:10]))
+    return lambda rel: rel not in dropped
+
+
+def stored_copy(jar, drop=None):
     """Returns a temp file with jar's entries re-written uncompressed, or None if the jar is not a
     plain zip we can round-trip (then it is shipped unchanged). LZMA then compresses the class
-    files themselves (~2.5x smaller than the deflated jar); the installer re-deflates them."""
+    files themselves (~2.5x smaller than the deflated jar); the installer re-deflates them.
+    Entries for which drop(name) is true are left out."""
     try:
         src = zipfile.ZipFile(jar)
         infos = src.infolist()
     except (zipfile.BadZipFile, OSError):
+        if drop:
+            die("%s must be a plain zip so entries can be removed" % jar)
         return None
+    if drop:
+        removed = [i for i in infos if drop(i.filename)]
+        if removed:
+            print("  %s: removed %d entries (%.1f MB)" % (os.path.basename(jar), len(removed), sum(i.file_size for i in removed) / 1e6))
+        infos = [i for i in infos if not drop(i.filename)]
     names = [i.filename for i in infos]
     if len(set(names)) != len(names) or any(i.file_size >= 0xFFFFFFFF for i in infos) or src.comment:
         return None
@@ -269,7 +332,8 @@ def add_tree(tar, src, arcname, abi, allow_host, filt=None):
         if abi:
             check_elf(full, abi, allow_host)
         mode = 0o755 if os.access(full, os.X_OK) else 0o644
-        stored = stored_copy(full) if arc.endswith(".jar") else None
+        drop = next((d for pattern, d in JAR_DROP if pattern.match(arc)), None)
+        stored = stored_copy(full, drop) if arc.endswith(".jar") else None
         ti = tar.gettarinfo(stored or full, arc)
         ti.mtime, ti.uid, ti.gid, ti.uname, ti.gname = 0, 0, 0, "", ""
         ti.mode = mode
@@ -373,7 +437,7 @@ def main():
             die("unknown ABI %s" % abi)
         if not a.allow_host_binaries:
             check_jdk(p(spec["jdk"]), abi)
-        comps.append(write_component(assets, "jdk", abi, "jdk", [(p(spec["jdk"]), ".", None)], a.allow_host_binaries))
+        comps.append(write_component(assets, "jdk", abi, "jdk", [(p(spec["jdk"]), ".", jdk_filter(p(spec["jdk"])))], a.allow_host_binaries))
         libdir = os.path.join(jnilibs, abi)
         os.makedirs(libdir, exist_ok=True)
         exe = {"libaapt2.so": spec["aapt2"]}
