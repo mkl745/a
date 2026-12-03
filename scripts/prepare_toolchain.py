@@ -184,13 +184,23 @@ def add_tree(tar, src, arcname, abi, allow_host, filt=None):
                 paths.append((full, rel if arcname in (".", "") else arcname + "/" + rel))
     else:
         paths.append((src, arcname))
+    root = os.path.realpath(src if os.path.isdir(src) else os.path.dirname(src))
     for full, arc in paths:
         if os.path.islink(full):
             target = os.readlink(full)
-            ti = tarfile.TarInfo(arc)
-            ti.type, ti.linkname, ti.mtime, ti.mode = tarfile.SYMTYPE, target, 0, 0o777
-            tar.addfile(ti)
-            continue
+            resolved = os.path.realpath(full)
+            inside = not os.path.isabs(target) and (resolved == root or resolved.startswith(root + os.sep))
+            if inside:
+                ti = tarfile.TarInfo(arc)
+                ti.type, ti.linkname, ti.mtime, ti.mode = tarfile.SYMTYPE, target, 0, 0o777
+                tar.addfile(ti)
+                continue
+            # The installer rejects links that leave the install dir (and the target would not
+            # exist on a phone anyway): store the target's contents instead.
+            if not os.path.isfile(resolved):
+                die("%s is a symlink to %s, which is outside the tree and not a regular file" % (full, target))
+            print("  note: %s -> %s stored as a file" % (arc, target))
+            full = resolved
         if abi:
             check_elf(full, abi, allow_host)
         ti = tar.gettarinfo(full, arc)
