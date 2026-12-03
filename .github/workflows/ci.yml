@@ -38,6 +38,18 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The engine runs on ART, whose regex engine is ICU, not java.util.regex.
+      # ICU rejects some patterns the JDK accepts (e.g. an unescaped '}'), so
+      # compile every regex literal with ICU itself.
+      - name: Android regex lint (ICU)
+        run: |
+          python -m pip install --quiet pyicu-wheels
+          python scripts/ci/check_android_regex.py
+
       - name: Android SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
@@ -55,6 +67,19 @@ jobs:
 
       - name: Compile engine-core (Gradle)
         run: scripts/ci/run-logged.sh engine-core ./gradlew --no-daemon :engine-core:build
+
+      # Host tests run engine-core on JDK 17; on the phone it runs on ART at
+      # minSdk 26. Fail if the bytecode calls JDK APIs Android lacks there
+      # (methods D8 backports for older devices are allowed).
+      - name: Android API lint (minSdk 26)
+        run: |
+          "$JAVA_HOME/bin/java" -cp toolchain-build/r8.jar com.android.tools.r8.BackportedMethodList \
+            --min-api 26 > "$RUNNER_TEMP/backported.txt"
+          echo "D8 backports $(grep -c '#' "$RUNNER_TEMP/backported.txt") methods at minSdk 26"
+          python scripts/ci/check_android_api.py --min-sdk 26 \
+            --api-versions "$ANDROID_HOME/platforms/android-36/data/api-versions.xml" \
+            --backported "$RUNNER_TEMP/backported.txt" \
+            engine-core/build/classes/kotlin/main
 
       - name: Build host JVM launcher
         run: |

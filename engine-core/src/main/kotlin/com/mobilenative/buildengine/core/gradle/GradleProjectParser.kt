@@ -489,7 +489,7 @@ class GradleProjectParser(
     /** Evaluates the small subset of Groovy/Kotlin expressions found in Android build files. */
     inner class Evaluator(private val symbols: Map<String, String>) {
         fun interpolate(s: String): String =
-            Regex("""\$\{([^}]+)}|\$(\w+)""").replace(s) { m -> eval(m.groupValues[1].ifEmpty { m.groupValues[2] }) ?: m.value }
+            Regex("""\$\{([^}]+)\}|\$(\w+)""").replace(s) { m -> eval(m.groupValues[1].ifEmpty { m.groupValues[2] }) ?: m.value }
 
         fun eval(rawExpr: String?): String? {
             if (rawExpr == null) return null

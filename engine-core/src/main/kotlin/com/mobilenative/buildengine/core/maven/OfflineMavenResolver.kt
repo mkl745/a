@@ -332,7 +332,7 @@ class OfflineMavenResolver(private val repositories: List<File>) {
         parent?.let { props["project.parent.version"] = it.version; props["parent.version"] = it.version; props["project.parent.groupId"] = it.groupId }
         fun interp(s: String?): String? {
             var r = s ?: return null
-            repeat(5) { r = Regex("""\$\{([^}]+)}""").replace(r) { m -> props[m.groupValues[1]] ?: m.value } }
+            repeat(5) { r = Regex("""\$\{([^}]+)\}""").replace(r) { m -> props[m.groupValues[1]] ?: m.value } }
             return r
         }
         val dm = LinkedHashMap<ModuleId, String>()

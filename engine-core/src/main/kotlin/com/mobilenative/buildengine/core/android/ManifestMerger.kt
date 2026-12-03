@@ -203,7 +203,7 @@ class ManifestMerger(
             val a = attrs.item(i)
             val v = a.nodeValue
             if (v.contains("\${")) {
-                val nv = Regex("""\$\{([^}]+)}""").replace(v) { m ->
+                val nv = Regex("""\$\{([^}]+)\}""").replace(v) { m ->
                     all[m.groupValues[1]] ?: run { warnings += "Unresolved manifest placeholder ${m.value}"; m.value }
                 }
                 a.nodeValue = nv
