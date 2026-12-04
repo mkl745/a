@@ -190,6 +190,8 @@ def exercise(apk):
     adb("logcat", "-b", "crash", "-c")
     adb("logcat", "-c")
 
+    dashboard(pkg)  # first, on a fresh install (first task-list open shows the swipe hint)
+
     if not open_settings(pkg):
         return
 
@@ -275,21 +277,69 @@ def exercise(apk):
     step(pkg, "Up arrow from Settings", lambda: ui.tap(desc="Navigate up", timeout=4))
     step(pkg, "theme: Follow system (reset)", lambda: ui.tap(text="Follow system"))
 
-    # Quick pass over the other screens, for completeness.
-    for name, desc in (("Search", "Search"),):
-        start(pkg)
-        log(f"-- open {name}")
-        ui.tap(desc=desc, timeout=6)
-        check(pkg, f"open {name}")
-        back()
-    start(pkg)
-    for label in ("Projects", "Today", "All tasks"):
-        log(f"-- dashboard: {label}")
-        if ui.tap(text=label, contains=True, timeout=4):
-            check(pkg, f"dashboard -> {label}")
-            back()
 
-    sh(f"am force-stop {pkg}")
+def tap_id(rid, timeout=8):
+    return ui.tap(rid=rid, timeout=timeout)
+
+
+def swipe_first_row(to_right):
+    n = ui.wait(rid="title", timeout=6)
+    if n is None:
+        return False
+    x, y = ui.center(n)
+    sh(f"input swipe {200 if to_right else 900} {y} {950 if to_right else 100} {y} 250")
+    return True
+
+
+def dashboard(pkg):
+    """Every clickable view on the dashboard, verifying the expected screen opens."""
+    targets = (("card_open", "list"), ("card_today", "list"), ("card_overdue", "list"),
+               ("btn_all", "list"), ("btn_projects", None), ("btn_search", None), ("btn_new_task", None))
+    for rid, expect in targets:
+        start(pkg)
+        log(f"-- dashboard: tap {rid}")
+        if not tap_id(rid):
+            log(f"   {rid} not found; screen: {ui.texts()}")
+            print(f"::warning title=UI smoke::{rid} not found on dashboard ({pkg})", flush=True)
+            continue
+        if check(pkg, f"dashboard -> {rid}"):
+            continue
+        if expect and ui.wait(rid=expect, timeout=8) is None:
+            log(f"   expected screen did not open; screen: {ui.texts()}")
+            print(f"::warning title=UI smoke::{rid} did not open the task list ({pkg})", flush=True)
+            continue
+        log(f"   opened; screen: {ui.texts()[:12]}")
+        back()
+        check(pkg, f"back from {rid}")
+
+    # Inside the task list (opened from the 'Open' card).
+    def in_list(name, action):
+        start(pkg)
+        log(f"-- task list: {name}")
+        if not tap_id("card_open") or ui.wait(rid="list", timeout=8) is None:
+            log(f"   could not open task list; screen: {ui.texts()}")
+            check(pkg, f"open task list for {name}")
+            return
+        time.sleep(1)
+        try:
+            action()
+        except Exception as e:
+            log(f"   driver error: {e!r}")
+        check(pkg, f"task list: {name}")
+
+    def filters():
+        for label in ("Today & overdue", "Upcoming", "Overdue", "Completed", "Inbox", "All tasks"):
+            tap_id("filter"); time.sleep(1); ui.tap(text=label, timeout=4); time.sleep(1)
+            if check(pkg, f"filter {label}"):
+                break
+    in_list("filter spinner", filters)
+    in_list("open first task", lambda: (ui.tap(rid="title"), time.sleep(2), back()))
+    in_list("long-press first task", lambda: (
+        sh("input swipe %d %d %d %d 900" % (ui.center(ui.wait(rid="title")) * 2)), time.sleep(1), back()))
+    in_list("check box", lambda: (ui.tap(rid="done"), time.sleep(2), ui.tap(rid="done")))
+    in_list("swipe right (done)", lambda: (swipe_first_row(True), time.sleep(2)))
+    in_list("swipe left (delete) + undo", lambda: (swipe_first_row(False), time.sleep(1), ui.tap(text="undo", timeout=3)))
+    in_list("rotate", lambda: (sh("settings put system user_rotation 1"), time.sleep(2), sh("settings put system user_rotation 0")))
 
 
 def main():
